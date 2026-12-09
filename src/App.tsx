@@ -2,10 +2,12 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { open } from "@tauri-apps/plugin-dialog";
 import {
+  ArrowLeft,
   Archive,
   ArrowDownToLine,
   Check,
   Clock3,
+  ChevronRight,
   Folder,
   FolderOpen,
   Gamepad2,
@@ -57,6 +59,12 @@ type RecordItem = {
   sizeBytes: number;
 };
 
+type DeleteHistoryResult = {
+  removedRecords: number;
+  deletedFiles: number;
+  failedFiles: string[];
+};
+
 type Theme = "light" | "dark";
 type ArchiveDefaults = Pick<
   Task,
@@ -75,6 +83,7 @@ type ViewState = {
   archivePresets: { id: string; name: string; defaults: ArchiveDefaults }[];
   uiScalePercent: number;
   deleteArchiveFile: boolean;
+  gameRunning: Record<string, boolean>;
 };
 type Draft = Omit<Task, "lastArchive" | "lastError">;
 
@@ -102,6 +111,19 @@ const sectionTitles = {
   history: "归档记录",
   settings: "设置",
 };
+
+function taskStatus(task: Task, gameRunning?: boolean) {
+  if (!task.gameExe) {
+    return task.enabled ? "定时归档已启用" : "定时归档已暂停";
+  }
+  if (gameRunning === undefined) return "正在检测游戏进程";
+  if (!task.enabled) {
+    return gameRunning ? "游戏运行中 · 自动归档已暂停" : "自动监视已暂停";
+  }
+  return gameRunning
+    ? "游戏运行中 · 自动归档已启用"
+    : "自动监视已启用 · 等待游戏启动";
+}
 
 function formatDate(value: string | null) {
   if (!value) return "尚无归档";
@@ -202,12 +224,14 @@ function App() {
     archivePresets: [],
     uiScalePercent: 100,
     deleteArchiveFile: false,
+    gameRunning: {},
   });
   const [draft, setDraft] = useState<Draft | null>(null);
   const [busyId, setBusyId] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [visibleHistory, setVisibleHistory] = useState(100);
+  const [historyTaskId, setHistoryTaskId] = useState<string | null>(null);
   const [settings, setSettings] = useState<ArchiveDefaults | null>(null);
   const [savingSettings, setSavingSettings] = useState(false);
   const [settingsSaved, setSettingsSaved] = useState(false);
@@ -222,6 +246,31 @@ function App() {
     useState<keyof typeof sectionTitles>("tasks");
   const selectedPreset = data.archivePresets.find(
     (preset) => preset.id === presetId,
+  );
+  const historyTasks = useMemo(() => {
+    const summaries = new Map<
+      string,
+      { count: number; latest: string | undefined }
+    >();
+    for (const record of data.history) {
+      const summary = summaries.get(record.taskId);
+      if (summary) {
+        summary.count += 1;
+      } else {
+        summaries.set(record.taskId, { count: 1, latest: record.createdAt });
+      }
+    }
+    return data.tasks.flatMap((task) => {
+      const summary = summaries.get(task.id);
+      return summary ? [{ task, ...summary }] : [];
+    });
+  }, [data.tasks, data.history]);
+  const selectedHistoryTask = data.tasks.find(
+    (task) => task.id === historyTaskId,
+  );
+  const selectedHistory = useMemo(
+    () => data.history.filter((record) => record.taskId === historyTaskId),
+    [data.history, historyTaskId],
   );
   const displayedSettings =
     settings ?? selectedPreset?.defaults ?? data.archiveDefaults;
@@ -458,6 +507,38 @@ function App() {
     setBusyId(null);
   }
 
+  async function clearHistory(taskId?: string) {
+    const records = taskId
+      ? data.history.filter((record) => record.taskId === taskId)
+      : data.history;
+    if (records.length === 0) return;
+    const scope = taskId
+      ? `任务“${data.tasks.find((task) => task.id === taskId)?.name ?? records[0].taskName}”`
+      : "所有任务";
+    const action = data.deleteArchiveFile
+      ? "并删除对应的 ZIP 文件"
+      : "，保留 ZIP 文件";
+    if (!window.confirm(`清除${scope}的 ${records.length} 条记录${action}？`)) {
+      return;
+    }
+
+    setError("");
+    try {
+      const result = await invoke<DeleteHistoryResult>(
+        "delete_archive_records",
+        { taskId: taskId ?? null },
+      );
+      await refresh();
+      if (result.failedFiles.length > 0) {
+        setError(
+          `已清除 ${result.removedRecords} 条记录，有 ${result.failedFiles.length} 个 ZIP 文件无法删除，相关记录已保留。`,
+        );
+      }
+    } catch (cause) {
+      setError(String(cause));
+    }
+  }
+
   return (
     <div className="app-shell">
       <aside className="sidebar">
@@ -481,7 +562,10 @@ function App() {
           </button>
           <button
             className={`nav-item ${activeSection === "history" ? "selected" : ""}`}
-            onClick={() => setActiveSection("history")}
+            onClick={() => {
+              setHistoryTaskId(null);
+              setActiveSection("history");
+            }}
           >
             <History size={17} />
             归档记录
@@ -526,12 +610,20 @@ function App() {
                   安全地保存每一次进度
                 </div>
                 <h1>
-                  {activeSection === "tasks" ? "你的游戏存档" : "归档记录"}
+                  {activeSection === "tasks"
+                    ? "你的游戏存档"
+                    : activeSection === "history"
+                      ? (selectedHistoryTask?.name ?? "归档记录")
+                      : "设置"}
                 </h1>
                 <p>
                   {activeSection === "tasks"
                     ? "自动归档游戏存档，重要进度随时可回溯。"
-                    : "查看最近的归档文件，并快速打开保存位置。"}
+                    : activeSection === "history" && selectedHistoryTask
+                      ? `共 ${selectedHistory.length} 条记录`
+                      : activeSection === "history"
+                        ? "先选择任务，再查看对应的归档记录。"
+                        : ""}
                 </p>
               </div>
             )}
@@ -545,6 +637,25 @@ function App() {
                 新建任务
               </button>
             )}
+            {activeSection === "history" &&
+              (historyTaskId ? (
+                <button
+                  className="secondary-button"
+                  onClick={() => setHistoryTaskId(null)}
+                >
+                  <ArrowLeft size={15} />
+                  返回任务列表
+                </button>
+              ) : (
+                <button
+                  className="danger-button"
+                  disabled={data.history.length === 0}
+                  onClick={() => void clearHistory()}
+                >
+                  <Trash2 size={15} />
+                  清除全部
+                </button>
+              ))}
           </section>
 
           {error && (
@@ -657,11 +768,7 @@ function App() {
                             className={`status-pill ${task.enabled ? "running" : "paused"}`}
                           >
                             <i />
-                            {task.enabled
-                              ? task.gameExe
-                                ? "等待游戏触发"
-                                : "定时运行"
-                              : "已暂停"}
+                            {taskStatus(task, data.gameRunning[task.id])}
                           </span>
                         </div>
                         <div className="task-path">
@@ -708,7 +815,8 @@ function App() {
                       <div className="task-actions">
                         <button
                           className="icon-button"
-                          title="立即归档"
+                          title="手动立即归档"
+                          aria-label="手动立即归档"
                           disabled={busyId === task.id}
                           onClick={() => void archiveNow(task)}
                         >
@@ -720,17 +828,26 @@ function App() {
                         </button>
                         <button
                           className={`action-button ${task.enabled ? "pause-action" : "play-action"}`}
+                          title={
+                            task.gameExe
+                              ? task.enabled
+                                ? "暂停由游戏进程触发的自动归档"
+                                : "启用由游戏进程触发的自动归档"
+                              : task.enabled
+                                ? "暂停定时归档"
+                                : "启用定时归档"
+                          }
                           onClick={() => void toggleTask(task)}
                         >
                           {task.enabled ? (
                             <>
                               <Pause size={14} />
-                              暂停
+                              {task.gameExe ? "暂停自动" : "暂停定时"}
                             </>
                           ) : (
                             <>
                               <Play size={14} />
-                              开始
+                              {task.gameExe ? "启用自动" : "启用定时"}
                             </>
                           )}
                         </button>
@@ -778,25 +895,59 @@ function App() {
                 </div>
               )}
             </>
+          ) : activeSection === "history" && !historyTaskId ? (
+            historyTasks.length === 0 ? (
+              <div className="history-empty history-task-empty">
+                <History size={24} />
+                <span>完成的归档会按任务显示在这里</span>
+              </div>
+            ) : (
+              <div className="history-task-list">
+                {historyTasks.map(({ task, count, latest }) => (
+                  <button
+                    className="history-task-card"
+                    key={task.id}
+                    onClick={() => {
+                      setHistoryTaskId(task.id);
+                      setVisibleHistory(100);
+                    }}
+                  >
+                    <span className="history-file-icon">
+                      <Gamepad2 size={18} />
+                    </span>
+                    <span className="history-task-name">
+                      <b>{task.name}</b>
+                      <small>最近归档 {formatDate(latest ?? null)}</small>
+                    </span>
+                    <span className="history-task-count">{count} 条记录</span>
+                    <ChevronRight size={17} />
+                  </button>
+                ))}
+              </div>
+            )
           ) : activeSection === "history" ? (
             <section className="history-panel">
               <div className="history-head">
                 <div>
-                  <h2>最近归档</h2>
-                  <span>共 {data.history.length} 条记录</span>
+                  <h2>归档记录</h2>
+                  <span>共 {selectedHistory.length} 条记录</span>
                 </div>
-                <button className="text-button" onClick={() => void refresh()}>
-                  <LoaderCircle size={15} />
-                  刷新
+                <button
+                  className="danger-button"
+                  disabled={selectedHistory.length === 0}
+                  onClick={() => void clearHistory(historyTaskId ?? undefined)}
+                >
+                  <Trash2 size={15} />
+                  清除此任务记录
                 </button>
               </div>
-              {data.history.length === 0 ? (
+              {selectedHistory.length === 0 ? (
                 <div className="history-empty">
                   <History size={24} />
-                  <span>完成的归档会显示在这里</span>
+                  <span>这个任务目前没有归档记录</span>
                 </div>
               ) : (
-                data.history.slice(0, visibleHistory).map((item) => (
+                selectedHistory.slice(0, visibleHistory).map((item) => (
                   <div className="history-row" key={item.id}>
                     <div className="history-file-icon">
                       <Archive size={18} />
@@ -843,7 +994,7 @@ function App() {
                   </div>
                 ))
               )}
-              {data.history.length > visibleHistory && (
+              {selectedHistory.length > visibleHistory && (
                 <button
                   className="text-button"
                   onClick={() => setVisibleHistory((count) => count + 100)}

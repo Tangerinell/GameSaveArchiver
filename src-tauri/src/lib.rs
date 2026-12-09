@@ -177,6 +177,7 @@ struct AppState {
     file: PathBuf,
     data: Mutex<AppData>,
     busy: Mutex<HashSet<String>>,
+    game_running: Mutex<HashMap<String, bool>>,
 }
 
 impl AppState {
@@ -209,6 +210,15 @@ struct ViewState {
     archive_presets: Vec<ArchivePreset>,
     ui_scale_percent: u16,
     delete_archive_file: bool,
+    game_running: HashMap<String, bool>,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct DeleteHistoryResult {
+    removed_records: usize,
+    deleted_files: usize,
+    failed_files: Vec<String>,
 }
 
 fn show_main_window(app: &AppHandle) {
@@ -222,6 +232,11 @@ fn show_main_window(app: &AppHandle) {
 #[tauri::command]
 fn get_state(app: AppHandle, state: State<'_, AppState>) -> Result<ViewState, String> {
     let data = state.data.lock().map_err(|_| "配置锁定失败".to_string())?;
+    let game_running = state
+        .game_running
+        .lock()
+        .map_err(|_| "进程状态锁定失败".to_string())?
+        .clone();
     let autostart = app.autolaunch().is_enabled().unwrap_or(false);
     Ok(ViewState {
         tasks: data.tasks.clone(),
@@ -232,6 +247,7 @@ fn get_state(app: AppHandle, state: State<'_, AppState>) -> Result<ViewState, St
         archive_presets: data.archive_presets.clone(),
         ui_scale_percent: data.ui_scale_percent,
         delete_archive_file: data.delete_archive_file,
+        game_running,
     })
 }
 
@@ -470,6 +486,53 @@ fn delete_archive_record(id: String, state: State<'_, AppState>) -> Result<(), S
     data.history.retain(|record| record.id != id);
     drop(data);
     state.save()
+}
+
+#[tauri::command]
+fn delete_archive_records(
+    task_id: Option<String>,
+    state: State<'_, AppState>,
+) -> Result<DeleteHistoryResult, String> {
+    let mut data = state.data.lock().map_err(|_| "配置锁定失败".to_string())?;
+    let selected: Vec<_> = data
+        .history
+        .iter()
+        .filter(|record| task_id.as_ref().is_none_or(|id| &record.task_id == id))
+        .cloned()
+        .collect();
+    let mut removed_ids = HashSet::new();
+    let mut deleted_files = 0;
+    let mut failed_files = Vec::new();
+
+    for record in &selected {
+        if data.delete_archive_file {
+            match fs::remove_file(&record.path) {
+                Ok(()) => {
+                    deleted_files += 1;
+                    removed_ids.insert(record.id.clone());
+                }
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                    removed_ids.insert(record.id.clone());
+                }
+                Err(error) => failed_files.push(format!("{}：{error}", record.path)),
+            }
+        } else {
+            removed_ids.insert(record.id.clone());
+        }
+    }
+
+    let mut updated = data.clone();
+    updated
+        .history
+        .retain(|record| !removed_ids.contains(&record.id));
+    state.write_data(&updated)?;
+    let removed_records = selected.len() - failed_files.len();
+    *data = updated;
+    Ok(DeleteHistoryResult {
+        removed_records,
+        deleted_files,
+        failed_files,
+    })
 }
 
 #[tauri::command]
@@ -823,11 +886,21 @@ fn scheduler(app: AppHandle) {
                     })
                     .unwrap_or_default()
             };
-            if tasks
-                .iter()
-                .any(|task| task.enabled && task.game_exe.is_some())
-            {
+            if tasks.iter().any(|task| task.game_exe.is_some()) {
                 system.refresh_processes(ProcessesToUpdate::All, true);
+            }
+            let mut game_states = HashMap::new();
+            for task in &tasks {
+                if let Some(game_running) = task
+                    .game_exe
+                    .as_deref()
+                    .map(|path| process_matches(&system, path))
+                {
+                    game_states.insert(task.id.clone(), game_running);
+                }
+            }
+            if let Ok(mut states) = app.state::<AppState>().game_running.lock() {
+                *states = game_states.clone();
             }
             for task in tasks {
                 if !task.enabled {
@@ -835,10 +908,7 @@ fn scheduler(app: AppHandle) {
                     was_running.remove(&task.id);
                     continue;
                 }
-                let game_running = task
-                    .game_exe
-                    .as_deref()
-                    .is_none_or(|path| process_matches(&system, path));
+                let game_running = game_states.get(&task.id).copied().unwrap_or(true);
                 let previously_running = was_running
                     .insert(task.id.clone(), game_running)
                     .unwrap_or(false);
@@ -891,6 +961,7 @@ pub fn run() {
                 file,
                 data: Mutex::new(data),
                 busy: Mutex::new(HashSet::new()),
+                game_running: Mutex::new(HashMap::new()),
             });
 
             let show = MenuItem::with_id(app, "show", "打开主界面", true, None::<&str>)?;
@@ -962,6 +1033,7 @@ pub fn run() {
             archive_now,
             open_archive,
             delete_archive_record,
+            delete_archive_records,
             set_autostart
         ])
         .run(tauri::generate_context!())

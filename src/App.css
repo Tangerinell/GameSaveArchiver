@@ -430,6 +430,28 @@ button {
 .text-button:hover {
   color: #6b52df;
 }
+.danger-button {
+  min-height: 34px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  padding: 0 11px;
+  border: 1px solid #f0dadd;
+  border-radius: 8px;
+  background: #fff8f8;
+  color: #b45e67;
+  font-size: 10px;
+  font-weight: 600;
+}
+.danger-button:hover {
+  border-color: #e9c0c5;
+  background: #fff0f1;
+}
+.danger-button:disabled {
+  cursor: default;
+  opacity: 0.45;
+}
 .task-list {
   display: flex;
   flex-direction: column;
@@ -736,6 +758,84 @@ button {
   gap: 11px;
   color: #a2a4b0;
   font-size: 11px;
+}
+.history-task-list {
+  display: grid;
+  gap: 10px;
+}
+.history-task-card {
+  width: 100%;
+  min-height: 70px;
+  display: flex;
+  align-items: center;
+  gap: 13px;
+  padding: 13px 16px;
+  border: 1px solid #e9ecf3;
+  border-radius: 11px;
+  background: #fff;
+  color: #85899a;
+  text-align: left;
+}
+.history-task-card:hover {
+  border-color: #d8d2fa;
+  background: #fdfcff;
+}
+.history-task-name {
+  min-width: 0;
+  flex: 1;
+}
+.history-task-name b,
+.history-task-name small {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.history-task-name b {
+  color: #282a39;
+  font-size: 12px;
+}
+.history-task-name small {
+  margin-top: 4px;
+  color: #9a9dab;
+  font-size: 10px;
+}
+.history-task-count {
+  color: #85899a;
+  font-size: 10px;
+  white-space: nowrap;
+}
+.history-task-empty {
+  min-height: 200px;
+  border: 1px dashed #e1e3eb;
+  border-radius: 12px;
+  background: #fff;
+}
+:root[data-theme="dark"] .danger-button {
+  color: #f0a0a4;
+  background: #392629;
+  border-color: #563337;
+}
+:root[data-theme="dark"] .danger-button:hover {
+  background: #452c31;
+  border-color: #70424a;
+}
+:root[data-theme="dark"] .history-task-card,
+:root[data-theme="dark"] .history-task-empty {
+  color: #a8abbc;
+  background: #1d1f2b;
+  border-color: #303243;
+}
+:root[data-theme="dark"] .history-task-card:hover {
+  background: #232431;
+  border-color: #514574;
+}
+:root[data-theme="dark"] .history-task-name b {
+  color: #e7e8f0;
+}
+:root[data-theme="dark"] .history-task-name small,
+:root[data-theme="dark"] .history-task-count {
+  color: #9da1b4;
 }
 .history-empty svg {
   color: #b5abd9;
