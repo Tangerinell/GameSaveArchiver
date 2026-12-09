@@ -331,6 +331,12 @@ function App() {
       .catch(() => setAppVersion(""));
   }, []);
 
+  useEffect(() => {
+    if (loading) return;
+    // The window is created hidden; reveal it once the first state has rendered.
+    void invoke("show_window").catch(() => {});
+  }, [loading]);
+
   const enabledCount = useMemo(
     () => data.tasks.filter((task) => task.enabled).length,
     [data.tasks],

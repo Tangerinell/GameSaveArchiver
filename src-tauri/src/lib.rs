@@ -234,6 +234,15 @@ fn show_main_window(app: &AppHandle) {
 }
 
 #[tauri::command]
+fn show_window(app: AppHandle) {
+    // A login launch passes `--hidden` and must stay in the notification area.
+    if std::env::args().any(|arg| arg == "--hidden") {
+        return;
+    }
+    show_main_window(&app);
+}
+
+#[tauri::command]
 fn get_state(app: AppHandle, state: State<'_, AppState>) -> Result<ViewState, String> {
     let data = state.data.lock().map_err(|_| "配置锁定失败".to_string())?;
     let game_running = state
@@ -1105,10 +1114,8 @@ pub fn run() {
                 })
                 .build(app)?;
 
+            let hidden = std::env::args().any(|arg| arg == "--hidden");
             if let Some(window) = app.get_webview_window("main") {
-                if std::env::args().any(|arg| arg == "--hidden") {
-                    let _ = window.hide();
-                }
                 let window_for_close = window.clone();
                 window.on_window_event(move |event| {
                     if let WindowEvent::CloseRequested { api, .. } = event {
@@ -1116,11 +1123,27 @@ pub fn run() {
                         let _ = window_for_close.hide();
                     }
                 });
+                if !hidden {
+                    // The window starts hidden so a login launch never flashes. It is revealed
+                    // once the interface reports ready; this timer keeps the app usable if the
+                    // frontend fails to load.
+                    let handle = app.handle().clone();
+                    thread::spawn(move || {
+                        thread::sleep(Duration::from_secs(4));
+                        if let Some(window) = handle.get_webview_window("main") {
+                            if !window.is_visible().unwrap_or(false) {
+                                let _ = window.show();
+                                let _ = window.set_focus();
+                            }
+                        }
+                    });
+                }
             }
             scheduler(app.handle().clone());
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
+            show_window,
             get_state,
             set_theme,
             set_ui_scale,

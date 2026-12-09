@@ -12,7 +12,7 @@ GameSave Archiver is a lightweight Windows desktop app for automatically backing
 - Choose a destination folder for each task or reuse named archive presets.
 - Limit retained archives by both count and total size.
 - Validate each ZIP before keeping it and preserve source file modification times.
-- Keep running in the Windows notification area, with optional startup at sign-in.
+- Keep running in the Windows notification area, with optional silent startup at sign-in.
 - Browse history by task and choose whether deleting history also deletes its ZIP files.
 - Switch between light and dark themes and adjust the interface scale.
 
