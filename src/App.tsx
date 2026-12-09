@@ -88,6 +88,7 @@ type ViewState = {
   uiScalePercent: number;
   deleteArchiveFile: boolean;
   gameRunning: Record<string, boolean>;
+  taskArchiveDirs: Record<string, string>;
 };
 type Draft = Omit<Task, "lastArchive" | "lastError">;
 
@@ -234,6 +235,7 @@ function App() {
     uiScalePercent: 100,
     deleteArchiveFile: false,
     gameRunning: {},
+    taskArchiveDirs: {},
   });
   const [draft, setDraft] = useState<Draft | null>(null);
   const [busyId, setBusyId] = useState<string | null>(null);
@@ -376,6 +378,24 @@ function App() {
     try {
       await action();
       await refresh();
+    } catch (cause) {
+      setError(String(cause));
+    }
+  }
+
+  async function openFolder(path: string) {
+    setError("");
+    try {
+      await invoke("open_folder", { path });
+    } catch (cause) {
+      setError(String(cause));
+    }
+  }
+
+  async function openTaskArchive(taskId: string) {
+    setError("");
+    try {
+      await invoke("open_task_archive_dir", { id: taskId });
     } catch (cause) {
       setError(String(cause));
     }
@@ -808,6 +828,36 @@ function App() {
                         <div className="task-path">
                           <Folder size={13} />
                           <span title={task.sourceDir}>{task.sourceDir}</span>
+                          <button
+                            type="button"
+                            className="path-open"
+                            title="打开存档源目录"
+                            aria-label="打开存档源目录"
+                            onClick={() => void openFolder(task.sourceDir)}
+                          >
+                            <FolderOpen size={12} />
+                          </button>
+                        </div>
+                        <div className="task-path">
+                          <Archive size={13} />
+                          <span
+                            title={
+                              data.taskArchiveDirs[task.id] ??
+                              effectiveSettings(task).archiveDir
+                            }
+                          >
+                            {data.taskArchiveDirs[task.id] ??
+                              effectiveSettings(task).archiveDir}
+                          </span>
+                          <button
+                            type="button"
+                            className="path-open"
+                            title="打开该任务的归档文件夹"
+                            aria-label="打开该任务的归档文件夹"
+                            onClick={() => void openTaskArchive(task.id)}
+                          >
+                            <FolderOpen size={12} />
+                          </button>
                         </div>
                         <div className="task-meta">
                           <span>
@@ -932,24 +982,46 @@ function App() {
             ) : (
               <div className="history-task-list">
                 {historyTasks.map(({ task, count, latest }) => (
-                  <button
-                    className="history-task-card"
-                    key={task.id}
-                    onClick={() => {
-                      setHistoryTaskId(task.id);
-                      setVisibleHistory(100);
-                    }}
-                  >
-                    <span className="history-file-icon">
-                      <Gamepad2 size={18} />
-                    </span>
-                    <span className="history-task-name">
-                      <b>{task.name}</b>
-                      <small>最近归档 {formatDate(latest ?? null)}</small>
-                    </span>
-                    <span className="history-task-count">{count} 条记录</span>
-                    <ChevronRight size={17} />
-                  </button>
+                  <div className="history-task-card" key={task.id}>
+                    <button
+                      type="button"
+                      className="history-task-main"
+                      onClick={() => {
+                        setHistoryTaskId(task.id);
+                        setVisibleHistory(100);
+                      }}
+                    >
+                      <span className="history-file-icon">
+                        <Gamepad2 size={18} />
+                      </span>
+                      <span className="history-task-name">
+                        <b>{task.name}</b>
+                        <small>最近归档 {formatDate(latest ?? null)}</small>
+                      </span>
+                      <span className="history-task-count">{count} 条记录</span>
+                      <ChevronRight size={17} />
+                    </button>
+                    <div className="history-task-shortcuts">
+                      <button
+                        type="button"
+                        className="path-open"
+                        title="打开存档源目录"
+                        aria-label="打开存档源目录"
+                        onClick={() => void openFolder(task.sourceDir)}
+                      >
+                        <Folder size={13} />
+                      </button>
+                      <button
+                        type="button"
+                        className="path-open"
+                        title="打开该任务的归档文件夹"
+                        aria-label="打开该任务的归档文件夹"
+                        onClick={() => void openTaskArchive(task.id)}
+                      >
+                        <Archive size={13} />
+                      </button>
+                    </div>
+                  </div>
                 ))}
               </div>
             )

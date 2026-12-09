@@ -33,11 +33,13 @@ Keep the extracted folder in a stable location if startup at sign-in is enabled.
 5. Optionally select the game's `.exe` to enable process monitoring.
 6. Save the task, then select **Enable automatic** or **Enable schedule**.
 
-When a monitored task has no archive folder configured, saving prompts you to choose one. The game process status is shown on its task card. **Archive now** always creates a manual backup, independently of automatic monitoring or the schedule.
+When a monitored task has no archive folder configured, saving prompts you to choose one. The game process status is shown on its task card. Each task card also lists the save source folder and that task's archive folder, each with a button that opens it in File Explorer. **Archive now** always creates a manual backup, independently of automatic monitoring or the schedule.
 
 In **Settings**, create named archive presets and choose the startup, theme, and interface scale options. Tasks that follow a preset use its current values, so edits to that preset apply to those tasks. The bottom of **Settings** shows the app version and a link to the GitHub repository.
 
 ## Archive layout and retention
+
+On first launch the archive folder defaults to the `archived` folder beside `GameSaveArchiver.exe`, so no folder has to be picked before the first task. Change it in **Settings** or per task.
 
 Each task writes archives to a folder named after the task inside its selected archive directory. If that folder name is already owned by another task, a numbered folder is used.
 
@@ -45,7 +47,7 @@ Archives are timestamped ZIP files. A new archive is validated before it is reta
 
 ## History
 
-The history page first groups records by task. Open a task to browse its backups, open a ZIP with the Windows default app, delete one record, clear that task's history, or clear all history.
+The history page first groups records by task. Each task row has shortcuts that open the save source folder and that task's archive folder. Open a task to browse its backups, open a ZIP with the Windows default app, delete one record, clear that task's history, or clear all history.
 
 By default, deleting history removes only its record. Change **Settings → Delete archive records** to also delete the corresponding ZIP files. File deletion cannot be undone.
 

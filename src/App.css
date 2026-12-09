@@ -570,6 +570,44 @@ button {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+  flex: 1 1 auto;
+  min-width: 0;
+}
+.task-path + .task-path {
+  margin-top: 4px;
+}
+.task-path .path-open {
+  flex: none;
+}
+.path-open {
+  width: 20px;
+  height: 20px;
+  display: grid;
+  place-items: center;
+  padding: 0;
+  border: 1px solid #ece7fb;
+  border-radius: 6px;
+  background: #f7f5fd;
+  color: #8577c7;
+  cursor: pointer;
+}
+.path-open svg {
+  color: currentColor;
+}
+.path-open:hover {
+  background: #efeafd;
+  border-color: #dcd2f8;
+  color: #6b52d8;
+}
+:root[data-theme="dark"] .path-open {
+  background: #262838;
+  border-color: #343247;
+  color: #a99cf0;
+}
+:root[data-theme="dark"] .path-open:hover {
+  background: #2e3044;
+  border-color: #464166;
+  color: #c0b5ff;
 }
 .task-meta {
   display: flex;
@@ -799,13 +837,38 @@ button {
   min-height: 70px;
   display: flex;
   align-items: center;
-  gap: 13px;
-  padding: 13px 16px;
+  gap: 10px;
+  padding: 10px 12px 10px 16px;
   border: 1px solid #e9ecf3;
   border-radius: 11px;
   background: #fff;
   color: #85899a;
+}
+.history-task-main {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 13px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
   text-align: left;
+  cursor: pointer;
+}
+.history-task-shortcuts {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  margin-left: 2px;
+  padding-left: 12px;
+  border-left: 1px solid #f0f1f6;
+}
+:root[data-theme="dark"] .history-task-shortcuts {
+  border-color: #303243;
 }
 .history-task-card:hover {
   border-color: #d8d2fa;

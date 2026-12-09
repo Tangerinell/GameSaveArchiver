@@ -214,6 +214,7 @@ struct ViewState {
     ui_scale_percent: u16,
     delete_archive_file: bool,
     game_running: HashMap<String, bool>,
+    task_archive_dirs: HashMap<String, String>,
 }
 
 #[derive(Serialize)]
@@ -241,6 +242,21 @@ fn get_state(app: AppHandle, state: State<'_, AppState>) -> Result<ViewState, St
         .map_err(|_| "进程状态锁定失败".to_string())?
         .clone();
     let autostart = app.autolaunch().is_enabled().unwrap_or(false);
+    let task_archive_dirs = data
+        .tasks
+        .iter()
+        .map(|task| {
+            let resolved = task.clone().with_defaults(&data);
+            let directory = if resolved.archive_dir.trim().is_empty() {
+                String::new()
+            } else {
+                resolve_task_archive_dir(Path::new(&resolved.archive_dir), &resolved)
+                    .to_string_lossy()
+                    .into_owned()
+            };
+            (task.id.clone(), directory)
+        })
+        .collect();
     Ok(ViewState {
         tasks: data.tasks.clone(),
         history: data.history.clone(),
@@ -251,6 +267,7 @@ fn get_state(app: AppHandle, state: State<'_, AppState>) -> Result<ViewState, St
         ui_scale_percent: data.ui_scale_percent,
         delete_archive_file: data.delete_archive_file,
         game_running,
+        task_archive_dirs,
     })
 }
 
@@ -538,6 +555,58 @@ fn delete_archive_records(
     })
 }
 
+// Windows shell associations expect a regular DOS or UNC path.
+fn shell_path(path: &Path) -> String {
+    let path = path.to_string_lossy();
+    if let Some(unc) = path.strip_prefix(r"\\?\UNC\") {
+        format!(r"\\{unc}")
+    } else {
+        path.strip_prefix(r"\\?\").unwrap_or(&path).to_string()
+    }
+}
+
+#[tauri::command]
+fn open_folder(path: String, app: AppHandle) -> Result<(), String> {
+    let path = PathBuf::from(path);
+    if !path.is_dir() {
+        return Err(format!(
+            "目录已移走、删除或暂时无法访问：{}",
+            path.display()
+        ));
+    }
+    app.opener()
+        .open_path(shell_path(&path), None::<&str>)
+        .map_err(|e| format!("无法打开目录：{e}"))
+}
+
+#[tauri::command]
+fn open_task_archive_dir(
+    id: String,
+    app: AppHandle,
+    state: State<'_, AppState>,
+) -> Result<(), String> {
+    let task = {
+        let data = state.data.lock().map_err(|_| "配置锁定失败".to_string())?;
+        data.tasks
+            .iter()
+            .find(|task| task.id == id)
+            .cloned()
+            .ok_or("找不到这个任务")?
+            .with_defaults(&data)
+    };
+    if task.archive_dir.trim().is_empty() {
+        return Err("这个任务还没有归档目录".into());
+    }
+    fs::create_dir_all(&task.archive_dir).map_err(|e| format!("无法创建归档目录：{e}"))?;
+    let target =
+        fs::canonicalize(&task.archive_dir).map_err(|e| format!("归档目录无效：{e}"))?;
+    let folder =
+        task_archive_dir(&target, &task).map_err(|e| format!("无法创建任务归档文件夹：{e}"))?;
+    app.opener()
+        .open_path(shell_path(&folder), None::<&str>)
+        .map_err(|e| format!("无法打开目录：{e}"))
+}
+
 #[tauri::command]
 fn open_archive(id: String, app: AppHandle, state: State<'_, AppState>) -> Result<(), String> {
     let path = {
@@ -554,15 +623,8 @@ fn open_archive(id: String, app: AppHandle, state: State<'_, AppState>) -> Resul
             path.display()
         ));
     }
-    // Windows shell associations expect a regular DOS or UNC path.
-    let path = path.to_string_lossy();
-    let shell_path = if let Some(unc) = path.strip_prefix(r"\\?\UNC\") {
-        format!(r"\\{unc}")
-    } else {
-        path.strip_prefix(r"\\?\").unwrap_or(&path).to_string()
-    };
     app.opener()
-        .open_path(shell_path, None::<&str>)
+        .open_path(shell_path(&path), None::<&str>)
         .map_err(|e| format!("无法打开归档文件：{e}"))
 }
 
@@ -685,27 +747,44 @@ fn task_folder_name(name: &str) -> String {
     }
 }
 
+fn task_folder_candidate(target: &Path, name: &str, number: u64) -> PathBuf {
+    if number == 1 {
+        target.join(name)
+    } else {
+        target.join(format!("{name} ({number})"))
+    }
+}
+
+fn task_marker_matches(folder: &Path, task_id: &str) -> bool {
+    fs::read_to_string(folder.join(TASK_MARKER)).is_ok_and(|id| id == task_id)
+        || fs::read_to_string(folder.join(LEGACY_TASK_MARKER)).is_ok_and(|id| id == task_id)
+}
+
+fn resolve_task_archive_dir(target: &Path, task: &ArchiveTask) -> PathBuf {
+    let name = task_folder_name(&task.name);
+    for number in 1_u64.. {
+        let folder = task_folder_candidate(target, &name, number);
+        if !folder.exists() || task_marker_matches(&folder, &task.id) {
+            return folder;
+        }
+    }
+    unreachable!()
+}
+
 fn task_archive_dir(target: &Path, task: &ArchiveTask) -> std::io::Result<PathBuf> {
     let name = task_folder_name(&task.name);
     for number in 1_u64.. {
-        let folder = if number == 1 {
-            target.join(&name)
-        } else {
-            target.join(format!("{name} ({number})"))
-        };
+        let folder = task_folder_candidate(target, &name, number);
         let owner = folder.join(TASK_MARKER);
-        let legacy_owner = folder.join(LEGACY_TASK_MARKER);
         match fs::create_dir(&folder) {
             Ok(()) => {
                 fs::write(owner, &task.id)?;
                 return Ok(folder);
             }
             Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
-                let owned = fs::read_to_string(&owner).is_ok_and(|id| id == task.id)
-                    || fs::read_to_string(&legacy_owner).is_ok_and(|id| id == task.id);
                 if fs::symlink_metadata(&folder)?.is_dir()
                     && fs::canonicalize(&folder)? == folder
-                    && owned
+                    && task_marker_matches(&folder, &task.id)
                 {
                     if !owner.exists() {
                         let _ = fs::write(&owner, &task.id);
@@ -961,18 +1040,29 @@ pub fn run() {
                 .ok_or_else(|| std::io::Error::other("Cannot resolve the executable folder"))?;
             let config_dir = executable_dir.join("data");
             fs::create_dir_all(&config_dir)?;
+            let default_archive_dir = executable_dir.join("archived");
+            fs::create_dir_all(&default_archive_dir)?;
             let file = config_dir.join("tasks.json");
-            let data = if file.exists() {
+            let mut data = if file.exists() {
                 serde_json::from_slice(&fs::read(&file)?).unwrap_or_default()
             } else {
                 AppData::default()
             };
+            let mut needs_save = !file.exists();
+            if data.archive_defaults.archive_dir.trim().is_empty() {
+                data.archive_defaults.archive_dir =
+                    default_archive_dir.to_string_lossy().into_owned();
+                needs_save = true;
+            }
             app.manage(AppState {
                 file,
                 data: Mutex::new(data),
                 busy: Mutex::new(HashSet::new()),
                 game_running: Mutex::new(HashMap::new()),
             });
+            if needs_save {
+                let _ = app.state::<AppState>().save();
+            }
 
             let show = MenuItem::with_id(app, "show", "打开主界面", true, None::<&str>)?;
             let pause = MenuItem::with_id(app, "pause", "暂停全部任务", true, None::<&str>)?;
@@ -1042,6 +1132,8 @@ pub fn run() {
             delete_task,
             archive_now,
             open_archive,
+            open_folder,
+            open_task_archive_dir,
             delete_archive_record,
             delete_archive_records,
             set_autostart
