@@ -100,7 +100,7 @@ struct ArchiveRecord {
     size_bytes: u64,
 }
 
-#[derive(Default, Serialize, Deserialize)]
+#[derive(Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct AppData {
     tasks: Vec<ArchiveTask>,
@@ -111,6 +111,25 @@ struct AppData {
     archive_defaults: ArchiveDefaults,
     #[serde(default)]
     archive_presets: Vec<ArchivePreset>,
+    #[serde(default = "default_ui_scale")]
+    ui_scale_percent: u16,
+}
+
+impl Default for AppData {
+    fn default() -> Self {
+        Self {
+            tasks: Vec::new(),
+            history: Vec::new(),
+            theme: Theme::default(),
+            archive_defaults: ArchiveDefaults::default(),
+            archive_presets: Vec::new(),
+            ui_scale_percent: default_ui_scale(),
+        }
+    }
+}
+
+fn default_ui_scale() -> u16 {
+    100
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -185,6 +204,7 @@ struct ViewState {
     theme: Theme,
     archive_defaults: ArchiveDefaults,
     archive_presets: Vec<ArchivePreset>,
+    ui_scale_percent: u16,
 }
 
 fn show_main_window(app: &AppHandle) {
@@ -206,7 +226,22 @@ fn get_state(app: AppHandle, state: State<'_, AppState>) -> Result<ViewState, St
         theme: data.theme,
         archive_defaults: data.archive_defaults.clone(),
         archive_presets: data.archive_presets.clone(),
+        ui_scale_percent: data.ui_scale_percent,
     })
+}
+
+#[tauri::command]
+fn set_ui_scale(scale: u16, state: State<'_, AppState>) -> Result<(), String> {
+    if !(80..=125).contains(&scale) || scale % 5 != 0 {
+        return Err("缩放比例须为 80% 到 125%，每次调整 5%".into());
+    }
+    let mut data = state.data.lock().map_err(|_| "配置锁定失败".to_string())?;
+    let previous = std::mem::replace(&mut data.ui_scale_percent, scale);
+    if let Err(error) = state.write_data(&data) {
+        data.ui_scale_percent = previous;
+        return Err(error);
+    }
+    Ok(())
 }
 
 #[tauri::command]
@@ -850,6 +885,7 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             get_state,
             set_theme,
+            set_ui_scale,
             set_archive_defaults,
             save_task,
             set_task_enabled,
@@ -876,6 +912,13 @@ mod tests {
         .unwrap();
         assert_eq!(task.interval(), Duration::from_secs(900));
         assert_eq!(task.retention_bytes(), 0);
+    }
+
+    #[test]
+    fn new_and_legacy_configurations_default_to_full_size_ui() {
+        assert_eq!(AppData::default().ui_scale_percent, 100);
+        let legacy: AppData = serde_json::from_str(r#"{"tasks":[],"history":[]}"#).unwrap();
+        assert_eq!(legacy.ui_scale_percent, 100);
     }
 
     #[test]

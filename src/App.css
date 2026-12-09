@@ -850,34 +850,176 @@ button {
   gap: 12px;
 }
 .settings-page {
-  max-width: 620px;
+  max-width: 720px;
+  display: grid;
+  gap: 14px;
+}
+.settings-section {
+  padding: 20px;
+  background: #fff;
+  border: 1px solid #eceef4;
+  border-radius: 12px;
+}
+:root[data-theme="dark"] .settings-section {
+  background: #1d1f2b;
+  border-color: #303243;
 }
 .settings-startup {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding-bottom: 20px;
+  gap: 20px;
 }
 .settings-defaults {
-  border-top: 1px solid #e5e7ee;
-  padding-top: 20px;
+  display: block;
 }
-:root[data-theme="dark"] .settings-defaults {
-  border-color: #303243;
+.settings-section-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 20px;
+  margin-bottom: 17px;
+}
+.settings-section-heading > div {
+  min-width: 0;
 }
 .settings-page h2 {
   margin: 0;
   font-size: 15px;
 }
+.settings-page p {
+  margin: 5px 0 0;
+  color: #9295a4;
+  font-size: 11px;
+  line-height: 1.5;
+}
+:root[data-theme="dark"] .settings-page p {
+  color: #9da1b4;
+}
 .settings-defaults fieldset {
   min-width: 0;
   border: 0;
-  margin: 16px 0 0;
+  margin: 0;
   padding: 0;
+}
+.settings-defaults .field-label {
+  margin-bottom: 16px;
+}
+.settings-preset-picker {
+  max-width: 100%;
+}
+.scale-slider {
+  width: 100%;
+  margin: 8px 0 0;
+  accent-color: #7158e8;
+}
+.scale-range {
+  display: flex;
+  justify-content: space-between;
+  margin-top: 2px;
+  color: #9295a4;
+  font-size: 10px;
+}
+.settings-section-heading output {
+  color: #7057e7;
+  font-size: 19px;
+  font-weight: 650;
+  font-variant-numeric: tabular-nums;
+}
+.inline-warning {
+  padding: 10px 12px;
+  margin: -4px 0 13px;
+  border: 1px solid #f0dfb9;
+  border-radius: 8px;
+  background: #fff9ed;
+  color: #8c6a2d;
+  font-size: 11px;
+  line-height: 1.5;
+}
+:root[data-theme="dark"] .inline-warning {
+  background: #383123;
+  border-color: #564a35;
+  color: #e5c783;
 }
 .settings-feedback {
   align-self: center;
   font-size: 12px;
+}
+.field-label > select,
+.app-select {
+  appearance: none;
+  padding-right: 34px !important;
+  background-color: #fff;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='14' height='14' viewBox='0 0 24 24' fill='none' stroke='%23777b8c' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m7 10 5 5 5-5'/%3E%3C/svg%3E");
+  background-repeat: no-repeat;
+  background-position: right 11px center;
+  cursor: pointer;
+}
+:root[data-theme="dark"] .field-label > select,
+:root[data-theme="dark"] .app-select {
+  background-color: #191b25;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='14' height='14' viewBox='0 0 24 24' fill='none' stroke='%23b9bbca' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m7 10 5 5 5-5'/%3E%3C/svg%3E");
+}
+.field-label select option,
+.app-select option {
+  background: #fff;
+  color: #343746;
+}
+:root[data-theme="dark"] .field-label select option,
+:root[data-theme="dark"] .app-select option {
+  background: #1d1f2b;
+  color: #e1e2eb;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .modal-backdrop {
+    animation: overlay-in 180ms ease-out both;
+  }
+  .task-modal {
+    animation: spring-in 360ms cubic-bezier(0.2, 0.9, 0.28, 1.25) both;
+  }
+  .task-card {
+    transition:
+      transform 260ms cubic-bezier(0.2, 0.9, 0.28, 1.25),
+      border-color 160ms ease,
+      box-shadow 220ms ease;
+  }
+  .task-card:hover {
+    transform: translateY(-2px) scale(1.003);
+    box-shadow: 0 8px 22px #29204412;
+  }
+  button {
+    transition:
+      transform 220ms cubic-bezier(0.2, 0.9, 0.28, 1.25),
+      background-color 160ms ease,
+      border-color 160ms ease,
+      color 160ms ease;
+  }
+  button:active {
+    transform: scale(0.97);
+  }
+}
+@keyframes overlay-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+@keyframes spring-in {
+  0% {
+    opacity: 0;
+    transform: translateY(14px) scale(0.96);
+  }
+  72% {
+    opacity: 1;
+    transform: translateY(-2px) scale(1.01);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
 }
 .field-label.follow-global {
   display: flex;

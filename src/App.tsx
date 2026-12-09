@@ -58,7 +58,14 @@ type RecordItem = {
 };
 
 type Theme = "light" | "dark";
-type ArchiveDefaults = Pick<Task, "archiveDir" | "intervalValue" | "intervalUnit" | "retentionCount" | "retentionSizeMib">;
+type ArchiveDefaults = Pick<
+  Task,
+  | "archiveDir"
+  | "intervalValue"
+  | "intervalUnit"
+  | "retentionCount"
+  | "retentionSizeMib"
+>;
 type ViewState = {
   tasks: Task[];
   history: RecordItem[];
@@ -66,6 +73,7 @@ type ViewState = {
   theme: Theme;
   archiveDefaults: ArchiveDefaults;
   archivePresets: { id: string; name: string; defaults: ArchiveDefaults }[];
+  uiScalePercent: number;
 };
 type Draft = Omit<Task, "lastArchive" | "lastError">;
 
@@ -88,7 +96,11 @@ const blankDraft = (defaults: ArchiveDefaults): Draft => ({
   enabled: false,
 });
 
-const sectionTitles = { tasks: "归档任务", history: "归档记录", settings: "设置" };
+const sectionTitles = {
+  tasks: "归档任务",
+  history: "归档记录",
+  settings: "设置",
+};
 
 function formatDate(value: string | null) {
   if (!value) return "尚无归档";
@@ -107,69 +119,74 @@ function formatSize(bytes: number) {
   return `${(bytes / 1024 ** 3).toFixed(2)} GB`;
 }
 
-function ArchiveLimitFields({ value, onChange }: {
+function ArchiveLimitFields({
+  value,
+  onChange,
+}: {
   value: ArchiveDefaults;
   onChange: (changes: Partial<ArchiveDefaults>) => void;
 }) {
   return (
     <>
-    <div className="form-columns">
-      <label className="field-label">
-        归档间隔
-        <input
-          type="number"
-          min={1}
-          max={4294967295}
-          required
-          value={value.intervalValue}
-          onChange={(event) =>
-            onChange({ intervalValue: Number(event.target.value) })
-          }
-        />
-      </label>
-      <label className="field-label">
-        间隔单位
-        <select
-          value={value.intervalUnit}
-          onChange={(event) =>
-            onChange({ intervalUnit: event.target.value as IntervalUnit })
-          }
-        >
-          {Object.entries(intervalLabels).map(([value, label]) => (
-            <option key={value} value={value}>{label}</option>
-          ))}
-        </select>
-      </label>
-    </div>
-    <div className="form-columns">
-      <label className="field-label">
-        保留归档份数
-        <input
-          type="number"
-          min={1}
-          max={10000}
-          required
-          value={value.retentionCount}
-          onChange={(event) =>
-            onChange({ retentionCount: Number(event.target.value) })
-          }
-        />
-      </label>
-      <label className="field-label">
-        归档总大小上限（MiB）
-        <input
-          type="number"
-          min={0}
-          max={4294967295}
-          required
-          value={value.retentionSizeMib}
-          onChange={(event) =>
-            onChange({ retentionSizeMib: Number(event.target.value) })
-          }
-        />
-        <small className="field-hint">0 表示不限制总大小。</small>
-      </label>
-    </div>
+      <div className="form-columns">
+        <label className="field-label">
+          归档间隔
+          <input
+            type="number"
+            min={1}
+            max={4294967295}
+            required
+            value={value.intervalValue}
+            onChange={(event) =>
+              onChange({ intervalValue: Number(event.target.value) })
+            }
+          />
+        </label>
+        <label className="field-label">
+          间隔单位
+          <select
+            value={value.intervalUnit}
+            onChange={(event) =>
+              onChange({ intervalUnit: event.target.value as IntervalUnit })
+            }
+          >
+            {Object.entries(intervalLabels).map(([value, label]) => (
+              <option key={value} value={value}>
+                {label}
+              </option>
+            ))}
+          </select>
+        </label>
+      </div>
+      <div className="form-columns">
+        <label className="field-label">
+          保留归档份数
+          <input
+            type="number"
+            min={1}
+            max={10000}
+            required
+            value={value.retentionCount}
+            onChange={(event) =>
+              onChange({ retentionCount: Number(event.target.value) })
+            }
+          />
+        </label>
+        <label className="field-label">
+          归档总大小上限（MiB）
+          <input
+            type="number"
+            min={0}
+            max={4294967295}
+            required
+            value={value.retentionSizeMib}
+            onChange={(event) =>
+              onChange({ retentionSizeMib: Number(event.target.value) })
+            }
+          />
+          <small className="field-hint">0 表示不限制总大小。</small>
+        </label>
+      </div>
     </>
   );
 }
@@ -182,6 +199,7 @@ function App() {
     theme: "light",
     archiveDefaults: initialDefaults,
     archivePresets: [],
+    uiScalePercent: 100,
   });
   const [draft, setDraft] = useState<Draft | null>(null);
   const [busyId, setBusyId] = useState<string | null>(null);
@@ -193,32 +211,30 @@ function App() {
   const [settingsSaved, setSettingsSaved] = useState(false);
   const [presetId, setPresetId] = useState<string | null>(null);
   const [presetName, setPresetName] = useState("");
-  const [returnToTask, setReturnToTask] = useState(false);
   const [taskError, setTaskError] = useState("");
-  const [activeSection, setActiveSection] = useState<keyof typeof sectionTitles>(
-    "tasks",
+  const [activeSection, setActiveSection] =
+    useState<keyof typeof sectionTitles>("tasks");
+  const selectedPreset = data.archivePresets.find(
+    (preset) => preset.id === presetId,
   );
-  const selectedPreset = data.archivePresets.find((preset) => preset.id === presetId);
-  const displayedSettings = settings ?? selectedPreset?.defaults ?? data.archiveDefaults;
+  const displayedSettings =
+    settings ?? selectedPreset?.defaults ?? data.archiveDefaults;
 
   function effectiveSettings(task: Draft) {
     if (!task.followGlobal) return task;
-    return data.archivePresets.find((preset) => preset.id === task.presetId)?.defaults ??
-      data.archiveDefaults;
+    return (
+      data.archivePresets.find((preset) => preset.id === task.presetId)
+        ?.defaults ?? data.archiveDefaults
+    );
   }
 
   function selectPreset(id: string | null) {
     setPresetId(id);
-    setPresetName(data.archivePresets.find((preset) => preset.id === id)?.name ?? "");
+    setPresetName(
+      data.archivePresets.find((preset) => preset.id === id)?.name ?? "",
+    );
     setSettings(null);
     setSettingsSaved(false);
-  }
-
-  function configureTaskPreset(task: Draft) {
-    selectPreset(task.presetId);
-    setReturnToTask(true);
-    setActiveSection("settings");
-    setError("");
   }
 
   function editSettings(changes: Partial<ArchiveDefaults>) {
@@ -250,6 +266,20 @@ function App() {
   useEffect(() => {
     document.documentElement.dataset.theme = data.theme;
   }, [data.theme]);
+
+  useEffect(() => {
+    document.documentElement.style.zoom = `${data.uiScalePercent}%`;
+  }, [data.uiScalePercent]);
+
+  async function changeUiScale(scale: number) {
+    setData((current) => ({ ...current, uiScalePercent: scale }));
+    try {
+      await invoke("set_ui_scale", { scale });
+    } catch (cause) {
+      setError(String(cause));
+      await refresh();
+    }
+  }
 
   async function toggleTheme() {
     const theme = data.theme === "dark" ? "light" : "dark";
@@ -285,7 +315,10 @@ function App() {
 
   async function chooseDefaultFolder() {
     try {
-      const selected = await open({ directory: true, title: "选择默认归档目录" });
+      const selected = await open({
+        directory: true,
+        title: "选择默认归档目录",
+      });
       if (typeof selected === "string") editSettings({ archiveDir: selected });
     } catch (cause) {
       setError(String(cause));
@@ -295,10 +328,6 @@ function App() {
   async function saveSettings(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (savingSettings) return;
-    if (returnToTask && !displayedSettings.archiveDir.trim()) {
-      setError("请选择归档目录后再保存预设。");
-      return;
-    }
     setSavingSettings(true);
     try {
       await invoke("set_archive_defaults", {
@@ -316,24 +345,26 @@ function App() {
               )
                 ? current.archivePresets.map((preset) =>
                     preset.id === presetId
-                      ? { ...preset, name: presetName, defaults: displayedSettings }
+                      ? {
+                          ...preset,
+                          name: presetName,
+                          defaults: displayedSettings,
+                        }
                       : preset,
                   )
                 : [
                     ...current.archivePresets,
-                    { id: presetId, name: presetName, defaults: displayedSettings },
+                    {
+                      id: presetId,
+                      name: presetName,
+                      defaults: displayedSettings,
+                    },
                   ],
             },
       );
       setSettings(null);
       setSettingsSaved(true);
       setError("");
-      if (returnToTask) {
-        setDraft((current) => current ? { ...current, presetId } : current);
-        setTaskError("");
-        setReturnToTask(false);
-        setActiveSection("tasks");
-      }
     } catch (cause) {
       setError(String(cause));
     } finally {
@@ -357,7 +388,44 @@ function App() {
     event.preventDefault();
     if (!draft) return;
     if (draft.followGlobal && !effectiveSettings(draft).archiveDir.trim()) {
-      configureTaskPreset(draft);
+      try {
+        const selected = await open({
+          directory: true,
+          multiple: false,
+          title: "为当前任务选择归档目录",
+        });
+        if (typeof selected !== "string") return;
+
+        const defaults = {
+          ...effectiveSettings(draft),
+          archiveDir: selected,
+        };
+        const preset = data.archivePresets.find(
+          (item) => item.id === draft.presetId,
+        );
+        await invoke("set_archive_defaults", {
+          defaults,
+          presetId: draft.presetId,
+          name: preset?.name ?? null,
+        });
+        if (draft.presetId === null) {
+          setData((current) => ({ ...current, archiveDefaults: defaults }));
+        } else {
+          setData((current) => ({
+            ...current,
+            archivePresets: current.archivePresets.map((item) =>
+              item.id === draft.presetId ? { ...item, defaults } : item,
+            ),
+          }));
+        }
+        const task = { ...draft, archiveDir: selected };
+        await invoke("save_task", { task });
+        setDraft(null);
+        setTaskError("");
+        await refresh();
+      } catch (cause) {
+        setTaskError(String(cause));
+      }
       return;
     }
     setTaskError("");
@@ -414,12 +482,13 @@ function App() {
           归档记录
         </button>
         <div className="sidebar-bottom">
-        <button
-          className={`nav-item ${activeSection === "settings" ? "selected" : ""}`}
-          onClick={() => setActiveSection("settings")}
-        >
-          <Settings2 size={17} />设置
-        </button>
+          <button
+            className={`nav-item ${activeSection === "settings" ? "selected" : ""}`}
+            onClick={() => setActiveSection("settings")}
+          >
+            <Settings2 size={17} />
+            设置
+          </button>
           <div className="version-line">
             <span className="online-dot" />
             后台服务正常
@@ -430,8 +499,7 @@ function App() {
       <main className="main-area">
         <header className="topbar">
           <div className="breadcrumb">
-            SaveBackup <span>/</span>{" "}
-            {sectionTitles[activeSection]}
+            SaveBackup <span>/</span> {sectionTitles[activeSection]}
           </div>
           <div className="topbar-actions">
             <button className="theme-toggle" onClick={() => void toggleTheme()}>
@@ -443,18 +511,24 @@ function App() {
 
         <div className="content">
           <section className="page-heading">
-            {activeSection === "settings" ? <h1>设置</h1> : <div>
-              <div className="eyebrow">
-                <Sparkles size={13} />
-                安全地保存每一次进度
+            {activeSection === "settings" ? (
+              <h1>设置</h1>
+            ) : (
+              <div>
+                <div className="eyebrow">
+                  <Sparkles size={13} />
+                  安全地保存每一次进度
+                </div>
+                <h1>
+                  {activeSection === "tasks" ? "你的游戏存档" : "归档记录"}
+                </h1>
+                <p>
+                  {activeSection === "tasks"
+                    ? "自动归档游戏存档，重要进度随时可回溯。"
+                    : "查看最近的归档文件，并快速打开保存位置。"}
+                </p>
               </div>
-              <h1>{activeSection === "tasks" ? "你的游戏存档" : "归档记录"}</h1>
-              <p>
-                {activeSection === "tasks"
-                  ? "自动归档游戏存档，重要进度随时可回溯。"
-                  : "查看最近的归档文件，并快速打开保存位置。"}
-              </p>
-            </div>}
+            )}
             {activeSection === "tasks" && (
               <button
                 className="primary-button"
@@ -590,14 +664,27 @@ function App() {
                         </div>
                         <div className="task-meta">
                           <span>
-                            <Clock3 size={13} />每 {effectiveSettings(task).intervalValue} {intervalLabels[effectiveSettings(task).intervalUnit]}
+                            <Clock3 size={13} />每{" "}
+                            {effectiveSettings(task).intervalValue}{" "}
+                            {
+                              intervalLabels[
+                                effectiveSettings(task).intervalUnit
+                              ]
+                            }
                           </span>
                           <span>
                             <History size={13} />
                             最多 {effectiveSettings(task).retentionCount} 份
-                            {effectiveSettings(task).retentionSizeMib > 0 && ` · ${effectiveSettings(task).retentionSizeMib} MiB`}
+                            {effectiveSettings(task).retentionSizeMib > 0 &&
+                              ` · ${effectiveSettings(task).retentionSizeMib} MiB`}
                           </span>
-                            {task.followGlobal && <span>{data.archivePresets.find((preset) => preset.id === task.presetId)?.name ?? "默认预设"}</span>}
+                          {task.followGlobal && (
+                            <span>
+                              {data.archivePresets.find(
+                                (preset) => preset.id === task.presetId,
+                              )?.name ?? "默认预设"}
+                            </span>
+                          )}
                           {task.gameExe && (
                             <span>
                               <Gamepad2 size={13} />
@@ -732,8 +819,14 @@ function App() {
                       title="删除归档记录"
                       aria-label="删除归档记录"
                       onClick={() => {
-                        if (window.confirm("删除这条归档记录？磁盘上的 ZIP 文件会保留。")) {
-                          void run(() => invoke("delete_archive_record", { id: item.id }));
+                        if (
+                          window.confirm(
+                            "删除这条归档记录？磁盘上的 ZIP 文件会保留。",
+                          )
+                        ) {
+                          void run(() =>
+                            invoke("delete_archive_record", { id: item.id }),
+                          );
                         }
                       }}
                     >
@@ -743,15 +836,47 @@ function App() {
                 ))
               )}
               {data.history.length > visibleHistory && (
-                <button className="text-button" onClick={() => setVisibleHistory((count) => count + 100)}>
+                <button
+                  className="text-button"
+                  onClick={() => setVisibleHistory((count) => count + 100)}
+                >
                   加载更多记录
                 </button>
               )}
             </section>
           ) : (
             <div className="settings-page">
-              <section className="settings-startup">
-                <h2>开机自启</h2>
+              <section className="settings-section settings-appearance">
+                <div className="settings-section-heading">
+                  <div>
+                    <h2>界面缩放</h2>
+                    <p>调整窗口内文字和控件的整体大小</p>
+                  </div>
+                  <output>{data.uiScalePercent}%</output>
+                </div>
+                <input
+                  className="scale-slider"
+                  type="range"
+                  min={80}
+                  max={125}
+                  step={5}
+                  value={data.uiScalePercent}
+                  aria-label="界面缩放"
+                  disabled={loading}
+                  onChange={(event) =>
+                    void changeUiScale(Number(event.target.value))
+                  }
+                />
+                <div className="scale-range">
+                  <span>80%</span>
+                  <span>125%</span>
+                </div>
+              </section>
+              <section className="settings-section settings-startup">
+                <div>
+                  <h2>开机自启</h2>
+                  <p>登录 Windows 时在后台启动 SaveBackup</p>
+                </div>
                 <button
                   type="button"
                   role="switch"
@@ -759,37 +884,71 @@ function App() {
                   aria-checked={data.autostart}
                   disabled={loading}
                   className={`autostart ${data.autostart ? "is-on" : ""}`}
-                  onClick={() => void run(() =>
-                    invoke("set_autostart", { enabled: !data.autostart }),
-                  )}
+                  onClick={() =>
+                    void run(() =>
+                      invoke("set_autostart", { enabled: !data.autostart }),
+                    )
+                  }
                 >
-                  <span className="switch" aria-hidden="true"><i /></span>
+                  <span className="switch" aria-hidden="true">
+                    <i />
+                  </span>
                   {data.autostart ? "已开启" : "已关闭"}
                 </button>
               </section>
-              <form className="settings-defaults" onSubmit={(event) => void saveSettings(event)}>
-                <h2>归档预设</h2>
-                {returnToTask && <p role="status">为当前任务设置归档目录后，保存即可返回任务。</p>}
+              <form
+                className="settings-section settings-defaults"
+                onSubmit={(event) => void saveSettings(event)}
+              >
+                <div className="settings-section-heading">
+                  <div>
+                    <h2>归档预设</h2>
+                    <p>为不同游戏设置并复用目录和保留规则</p>
+                  </div>
+                  <button
+                    type="button"
+                    className="secondary-button"
+                    onClick={() => {
+                      selectPreset(crypto.randomUUID());
+                      setSettings({ ...data.archiveDefaults });
+                    }}
+                  >
+                    <Plus size={16} />
+                    新建预设
+                  </button>
+                </div>
                 <fieldset disabled={loading || savingSettings}>
-                  <label className="field-label">
-                    预设
-                    <select value={presetId ?? ""} onChange={(event) => selectPreset(event.target.value || null)}>
+                  <label className="field-label settings-preset-picker">
+                    当前预设
+                    <select
+                      className="app-select"
+                      value={presetId ?? ""}
+                      onChange={(event) =>
+                        selectPreset(event.target.value || null)
+                      }
+                    >
                       <option value="">默认预设</option>
-                      {data.archivePresets.map((preset) => <option key={preset.id} value={preset.id}>{preset.name}</option>)}
-                      {presetId && !selectedPreset && <option value={presetId}>新预设</option>}
+                      {data.archivePresets.map((preset) => (
+                        <option key={preset.id} value={preset.id}>
+                          {preset.name}
+                        </option>
+                      ))}
+                      {presetId && !selectedPreset && (
+                        <option value={presetId}>新预设</option>
+                      )}
                     </select>
                   </label>
-                  <button type="button" className="secondary-button" onClick={() => {
-                    selectPreset(crypto.randomUUID());
-                    setSettings({ ...data.archiveDefaults });
-                  }}><Plus size={16} />新建预设</button>
                   {presetId && (
                     <label className="field-label">
                       预设名称
-                      <input required value={presetName} onChange={(event) => {
-                        setPresetName(event.target.value);
-                        setSettingsSaved(false);
-                      }} />
+                      <input
+                        required
+                        value={presetName}
+                        onChange={(event) => {
+                          setPresetName(event.target.value);
+                          setSettingsSaved(false);
+                        }}
+                      />
                     </label>
                   )}
                   <label className="field-label">
@@ -797,24 +956,33 @@ function App() {
                     <div className="path-input">
                       <input
                         value={displayedSettings.archiveDir}
-                        onChange={(event) => editSettings({ archiveDir: event.target.value })}
+                        onChange={(event) =>
+                          editSettings({ archiveDir: event.target.value })
+                        }
                         placeholder="选择全局归档目录"
                       />
-                      <button type="button" onClick={() => void chooseDefaultFolder()}>
-                        <FolderOpen size={16} />浏览
+                      <button
+                        type="button"
+                        onClick={() => void chooseDefaultFolder()}
+                      >
+                        <FolderOpen size={16} />
+                        浏览
                       </button>
                     </div>
                   </label>
-                  <ArchiveLimitFields value={displayedSettings} onChange={editSettings} />
+                  <ArchiveLimitFields
+                    value={displayedSettings}
+                    onChange={editSettings}
+                  />
                   <div className="modal-footer">
-                    {settingsSaved && <span className="settings-feedback" role="status">已保存</span>}
-                    {returnToTask && <button type="button" className="secondary-button" onClick={() => {
-                      setReturnToTask(false);
-                      setActiveSection("tasks");
-                      setError("");
-                    }}>返回任务</button>}
+                    {settingsSaved && (
+                      <span className="settings-feedback" role="status">
+                        已保存
+                      </span>
+                    )}
                     <button type="submit" className="primary-button">
-                      <Check size={16} />{returnToTask ? "保存并返回任务" : "保存预设"}
+                      <Check size={16} />
+                      保存预设
                     </button>
                   </div>
                 </fieldset>
@@ -829,7 +997,7 @@ function App() {
         </div>
       </main>
 
-      {draft && !returnToTask && (
+      {draft && (
         <div
           className="modal-backdrop"
           onMouseDown={(event) => {
@@ -896,48 +1064,66 @@ function App() {
               <input
                 type="checkbox"
                 checked={draft.followGlobal}
-                onChange={(event) => setDraft({ ...draft, followGlobal: event.target.checked })}
+                onChange={(event) =>
+                  setDraft({ ...draft, followGlobal: event.target.checked })
+                }
               />
               跟随全局配置
             </label>
             {draft.followGlobal && (
               <label className="field-label">
                 归档预设
-                <select value={draft.presetId ?? ""} onChange={(event) => setDraft({ ...draft, presetId: event.target.value || null })}>
+                <select
+                  className="app-select"
+                  value={draft.presetId ?? ""}
+                  onChange={(event) =>
+                    setDraft({ ...draft, presetId: event.target.value || null })
+                  }
+                >
                   <option value="">默认预设</option>
-                  {data.archivePresets.map((preset) => <option key={preset.id} value={preset.id}>{preset.name}</option>)}
+                  {data.archivePresets.map((preset) => (
+                    <option key={preset.id} value={preset.id}>
+                      {preset.name}
+                    </option>
+                  ))}
                 </select>
               </label>
             )}
-            <fieldset className="task-archive-fields" disabled={draft.followGlobal}>
-            <label className="field-label">
-              归档保存目录
-              <div className="path-input">
-                <input
-                  required
-                  value={effectiveSettings(draft).archiveDir}
-                  onChange={(event) =>
-                    setDraft({ ...draft, archiveDir: event.target.value })
-                  }
-                  placeholder="选择 ZIP 归档的保存位置"
-                />
-                <button
-                  type="button"
-                  onClick={() => void chooseFolder("archiveDir")}
-                >
-                  <FolderOpen size={16} />
-                  浏览
-                </button>
-              </div>
-            </label>
-            <ArchiveLimitFields value={effectiveSettings(draft)} onChange={(changes) => setDraft({ ...draft, ...changes })} />
+            {draft.followGlobal &&
+              !effectiveSettings(draft).archiveDir.trim() && (
+                <div className="inline-warning" role="status">
+                  当前预设尚未设置归档目录。点击保存后会弹出目录选择框。
+                </div>
+              )}
+            <fieldset
+              className="task-archive-fields"
+              disabled={draft.followGlobal}
+            >
+              <label className="field-label">
+                归档保存目录
+                <div className="path-input">
+                  <input
+                    required
+                    value={effectiveSettings(draft).archiveDir}
+                    onChange={(event) =>
+                      setDraft({ ...draft, archiveDir: event.target.value })
+                    }
+                    placeholder="选择 ZIP 归档的保存位置"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => void chooseFolder("archiveDir")}
+                  >
+                    <FolderOpen size={16} />
+                    浏览
+                  </button>
+                </div>
+              </label>
+              <ArchiveLimitFields
+                value={effectiveSettings(draft)}
+                onChange={(changes) => setDraft({ ...draft, ...changes })}
+              />
             </fieldset>
-            {draft.followGlobal && !effectiveSettings(draft).archiveDir.trim() && (
-              <div className="error-banner" role="status">
-                <span>所选预设还没有归档目录。</span>
-                <button type="button" className="secondary-button" onClick={() => configureTaskPreset(draft)}>去设置</button>
-              </div>
-            )}
             <label className="field-label">
               跟随游戏启动（可选）
               <div className="path-input">
@@ -957,7 +1143,11 @@ function App() {
                 检测到游戏运行时开始归档，游戏退出后再保存一份。
               </small>
             </label>
-            {taskError && <div className="error-banner" role="alert">{taskError}</div>}
+            {taskError && (
+              <div className="error-banner" role="alert">
+                {taskError}
+              </div>
+            )}
             <div className="modal-footer">
               <button
                 type="button"
