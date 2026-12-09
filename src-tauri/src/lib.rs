@@ -100,7 +100,7 @@ struct ArchiveRecord {
     size_bytes: u64,
 }
 
-#[derive(Serialize, Deserialize)]
+#[derive(Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct AppData {
     tasks: Vec<ArchiveTask>,
@@ -333,8 +333,11 @@ fn set_theme(theme: Theme, state: State<'_, AppState>) -> Result<(), String> {
     state.save()
 }
 
-#[tauri::command]
-fn save_task(mut task: ArchiveTask, state: State<'_, AppState>) -> Result<(), String> {
+fn save_task_inner(
+    mut task: ArchiveTask,
+    picked_archive_dir: Option<String>,
+    state: &AppState,
+) -> Result<(), String> {
     if task.name.trim().is_empty() {
         return Err("请填写任务名称".into());
     }
@@ -345,18 +348,38 @@ fn save_task(mut task: ArchiveTask, state: State<'_, AppState>) -> Result<(), St
     }
 
     let mut data = state.data.lock().map_err(|_| "配置锁定失败".to_string())?;
+    let mut updated = data.clone();
+    if let Some(directory) = picked_archive_dir {
+        if !task.follow_global || !Path::new(&directory).is_absolute() {
+            return Err("选择的归档目录无效".into());
+        }
+        match task.preset_id.as_deref() {
+            Some(id) => {
+                let preset = updated
+                    .archive_presets
+                    .iter_mut()
+                    .find(|preset| preset.id == id)
+                    .ok_or("找不到所选归档预设")?;
+                preset.defaults.archive_dir.clone_from(&directory);
+            }
+            None => updated.archive_defaults.archive_dir.clone_from(&directory),
+        }
+        task.archive_dir = directory;
+    }
     if task.follow_global
-        && task
-            .preset_id
-            .as_ref()
-            .is_some_and(|id| !data.archive_presets.iter().any(|preset| &preset.id == id))
+        && task.preset_id.as_ref().is_some_and(|id| {
+            !updated
+                .archive_presets
+                .iter()
+                .any(|preset| &preset.id == id)
+        })
     {
         return Err("找不到所选预设".into());
     }
-    let effective = task.clone().with_defaults(&data);
+    let effective = task.clone().with_defaults(&updated);
     validate_archive_limits(effective.interval_value, effective.retention_count)?;
     archive_paths(&effective.source_dir, &effective.archive_dir)?;
-    if let Some(existing) = data
+    if let Some(existing) = updated
         .tasks
         .iter_mut()
         .find(|existing| existing.id == task.id)
@@ -365,10 +388,25 @@ fn save_task(mut task: ArchiveTask, state: State<'_, AppState>) -> Result<(), St
         task.last_error.clone_from(&existing.last_error);
         *existing = task;
     } else {
-        data.tasks.push(task);
+        updated.tasks.push(task);
     }
-    drop(data);
-    state.save()
+    state.write_data(&updated)?;
+    *data = updated;
+    Ok(())
+}
+
+#[tauri::command]
+fn save_task(task: ArchiveTask, state: State<'_, AppState>) -> Result<(), String> {
+    save_task_inner(task, None, &state)
+}
+
+#[tauri::command]
+fn save_task_with_archive_directory(
+    task: ArchiveTask,
+    archive_dir: String,
+    state: State<'_, AppState>,
+) -> Result<(), String> {
+    save_task_inner(task, Some(archive_dir), &state)
 }
 
 #[tauri::command]
@@ -888,6 +926,7 @@ pub fn run() {
             set_ui_scale,
             set_archive_defaults,
             save_task,
+            save_task_with_archive_directory,
             set_task_enabled,
             delete_task,
             archive_now,

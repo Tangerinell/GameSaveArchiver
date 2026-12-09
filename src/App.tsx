@@ -212,6 +212,10 @@ function App() {
   const [presetId, setPresetId] = useState<string | null>(null);
   const [presetName, setPresetName] = useState("");
   const [taskError, setTaskError] = useState("");
+  const [showArchiveDirectoryPrompt, setShowArchiveDirectoryPrompt] =
+    useState(false);
+  const [choosingArchiveDirectory, setChoosingArchiveDirectory] =
+    useState(false);
   const [activeSection, setActiveSection] =
     useState<keyof typeof sectionTitles>("tasks");
   const selectedPreset = data.archivePresets.find(
@@ -388,44 +392,8 @@ function App() {
     event.preventDefault();
     if (!draft) return;
     if (draft.followGlobal && !effectiveSettings(draft).archiveDir.trim()) {
-      try {
-        const selected = await open({
-          directory: true,
-          multiple: false,
-          title: "为当前任务选择归档目录",
-        });
-        if (typeof selected !== "string") return;
-
-        const defaults = {
-          ...effectiveSettings(draft),
-          archiveDir: selected,
-        };
-        const preset = data.archivePresets.find(
-          (item) => item.id === draft.presetId,
-        );
-        await invoke("set_archive_defaults", {
-          defaults,
-          presetId: draft.presetId,
-          name: preset?.name ?? null,
-        });
-        if (draft.presetId === null) {
-          setData((current) => ({ ...current, archiveDefaults: defaults }));
-        } else {
-          setData((current) => ({
-            ...current,
-            archivePresets: current.archivePresets.map((item) =>
-              item.id === draft.presetId ? { ...item, defaults } : item,
-            ),
-          }));
-        }
-        const task = { ...draft, archiveDir: selected };
-        await invoke("save_task", { task });
-        setDraft(null);
-        setTaskError("");
-        await refresh();
-      } catch (cause) {
-        setTaskError(String(cause));
-      }
+      setTaskError("");
+      setShowArchiveDirectoryPrompt(true);
       return;
     }
     setTaskError("");
@@ -435,6 +403,31 @@ function App() {
       await refresh();
     } catch (cause) {
       setTaskError(String(cause));
+    }
+  }
+
+  async function chooseArchiveDirectoryForTask() {
+    if (!draft || choosingArchiveDirectory) return;
+    setChoosingArchiveDirectory(true);
+    setTaskError("");
+    try {
+      const selected = await open({
+        directory: true,
+        multiple: false,
+        title: "为当前任务选择归档目录",
+      });
+      if (typeof selected !== "string") return;
+      await invoke("save_task_with_archive_directory", {
+        task: draft,
+        archiveDir: selected,
+      });
+      setShowArchiveDirectoryPrompt(false);
+      setDraft(null);
+      await refresh();
+    } catch (cause) {
+      setTaskError(String(cause));
+    } finally {
+      setChoosingArchiveDirectory(false);
     }
   }
 
@@ -466,21 +459,23 @@ function App() {
             <span>GAME SAVE ARCHIVE</span>
           </div>
         </div>
-        <div className="nav-label">工作区</div>
-        <button
-          className={`nav-item ${activeSection === "tasks" ? "selected" : ""}`}
-          onClick={() => setActiveSection("tasks")}
-        >
-          <Folder size={17} />
-          归档任务<span className="nav-count">{data.tasks.length}</span>
-        </button>
-        <button
-          className={`nav-item ${activeSection === "history" ? "selected" : ""}`}
-          onClick={() => setActiveSection("history")}
-        >
-          <History size={17} />
-          归档记录
-        </button>
+        <nav className="sidebar-nav" aria-label="主菜单">
+          <div className="nav-label">工作区</div>
+          <button
+            className={`nav-item ${activeSection === "tasks" ? "selected" : ""}`}
+            onClick={() => setActiveSection("tasks")}
+          >
+            <Folder size={17} />
+            归档任务<span className="nav-count">{data.tasks.length}</span>
+          </button>
+          <button
+            className={`nav-item ${activeSection === "history" ? "selected" : ""}`}
+            onClick={() => setActiveSection("history")}
+          >
+            <History size={17} />
+            归档记录
+          </button>
+        </nav>
         <div className="sidebar-bottom">
           <button
             className={`nav-item ${activeSection === "settings" ? "selected" : ""}`}
@@ -1162,6 +1157,80 @@ function App() {
               </button>
             </div>
           </form>
+        </div>
+      )}
+      {showArchiveDirectoryPrompt && draft && (
+        <div
+          className="modal-backdrop archive-directory-backdrop"
+          onMouseDown={(event) => {
+            if (
+              event.target === event.currentTarget &&
+              !choosingArchiveDirectory
+            ) {
+              setShowArchiveDirectoryPrompt(false);
+              setTaskError("");
+            }
+          }}
+        >
+          <section
+            className="task-modal archive-directory-prompt"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="archive-directory-title"
+          >
+            <div className="modal-heading">
+              <div>
+                <div className="modal-icon">
+                  <FolderOpen size={19} />
+                </div>
+                <h2 id="archive-directory-title">需要选择归档目录</h2>
+                <p>当前预设没有归档目录。选择一个文件夹后即可保存任务。</p>
+              </div>
+              <button
+                type="button"
+                className="close-modal"
+                disabled={choosingArchiveDirectory}
+                aria-label="关闭"
+                onClick={() => {
+                  setShowArchiveDirectoryPrompt(false);
+                  setTaskError("");
+                }}
+              >
+                <X size={18} />
+              </button>
+            </div>
+            {taskError && (
+              <div className="error-banner" role="alert">
+                {taskError}
+              </div>
+            )}
+            <div className="modal-footer">
+              <button
+                type="button"
+                className="secondary-button"
+                disabled={choosingArchiveDirectory}
+                onClick={() => {
+                  setShowArchiveDirectoryPrompt(false);
+                  setTaskError("");
+                }}
+              >
+                返回任务
+              </button>
+              <button
+                type="button"
+                className="primary-button"
+                disabled={choosingArchiveDirectory}
+                onClick={() => void chooseArchiveDirectoryForTask()}
+              >
+                {choosingArchiveDirectory ? (
+                  <LoaderCircle size={16} className="spin" />
+                ) : (
+                  <FolderOpen size={16} />
+                )}
+                选择目录
+              </button>
+            </div>
+          </section>
         </div>
       )}
     </div>
