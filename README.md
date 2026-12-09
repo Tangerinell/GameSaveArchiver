@@ -1,8 +1,8 @@
-# SaveBackup Timer
+# GameSave Archiver
 
 **English** | [简体中文](README.zh-CN.md)
 
-SaveBackup Timer is a lightweight Windows desktop app for automatically backing up game save folders. It creates timestamped ZIP archives on a schedule or while a selected game process is running.
+GameSave Archiver is a lightweight Windows desktop app for automatically backing up game save folders. It creates timestamped ZIP archives on a schedule or while a selected game process is running.
 
 ## Features
 
@@ -18,7 +18,7 @@ SaveBackup Timer is a lightweight Windows desktop app for automatically backing 
 
 ## Download and run
 
-Download the latest portable ZIP from the repository's **Releases** page, extract it to a writable folder, and run `SaveBackupTimer.exe`. No installer is required.
+Download the latest portable ZIP from the repository's **Releases** page, extract it to a writable folder, and run `GameSaveArchiver.exe`. No installer is required.
 
 Windows needs the Microsoft Edge WebView2 Runtime. Many Windows systems already include it.
 
@@ -51,9 +51,9 @@ By default, deleting history removes only its record. Change **Settings → Dele
 
 ## Data and privacy
 
-Task configuration, presets, theme, interface scale, and archive history are stored in a `data` folder beside `SaveBackupTimer.exe`. Keep this folder with the executable when moving the portable app.
+Task configuration, presets, theme, interface scale, and archive history are stored in a `data` folder beside `GameSaveArchiver.exe`. Keep this folder with the executable when moving the portable app.
 
-SaveBackup Timer does not upload save files or configuration. Archives are written to the locations selected in each task or preset.
+GameSave Archiver does not upload save files or configuration. Archives are written to the locations selected in each task or preset.
 
 ## Build from source
 
@@ -87,6 +87,15 @@ npm run package:portable
 ```
 
 The package is written to `portable-release/`. Build output and Rust dependencies are kept in the ignored `src-tauri/target/` directory.
+
+### App icon
+
+`app-icon.png` is the icon source. Regenerate it with the bundled Python script, then expand it to every platform size:
+
+```powershell
+python scripts/generate-icon.py
+npm run tauri icon app-icon.png
+```
 
 ## Tech stack
 

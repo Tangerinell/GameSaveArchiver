@@ -13,17 +13,17 @@ try {
 
     $config = Get-Content "src-tauri\tauri.conf.json" -Raw | ConvertFrom-Json
     $version = $config.version
-    $executable = "src-tauri\target\release\savebackup_timer.exe"
+    $executable = "src-tauri\target\release\gamesave_archiver.exe"
     if (-not (Test-Path -LiteralPath $executable)) {
         throw "Release executable was not created: $executable"
     }
 
     $outputDirectory = "portable-release"
-    $packageDirectory = Join-Path $outputDirectory "SaveBackupTimer"
+    $packageDirectory = Join-Path $outputDirectory "GameSaveArchiver"
     New-Item -ItemType Directory -Path $packageDirectory -Force | Out-Null
-    Copy-Item -LiteralPath $executable -Destination (Join-Path $packageDirectory "SaveBackupTimer.exe") -Force
+    Copy-Item -LiteralPath $executable -Destination (Join-Path $packageDirectory "GameSaveArchiver.exe") -Force
 
-    $baseName = "SaveBackupTimer_${version}_x64_portable"
+    $baseName = "GameSaveArchiver_${version}_x64_portable"
     $existingPackages = Get-ChildItem -LiteralPath $outputDirectory -File -Filter "$baseName*.zip" -ErrorAction SilentlyContinue
     if ($existingPackages) {
         $revisions = $existingPackages | ForEach-Object {
@@ -36,7 +36,7 @@ try {
     else {
         $zipPath = Join-Path $outputDirectory "$baseName.zip"
     }
-    Compress-Archive -Path (Join-Path $packageDirectory "SaveBackupTimer.exe") `
+    Compress-Archive -Path (Join-Path $packageDirectory "GameSaveArchiver.exe") `
         -DestinationPath $zipPath -CompressionLevel Optimal -Force
 
     Write-Output "Portable package created: $((Resolve-Path -LiteralPath $zipPath).Path)"

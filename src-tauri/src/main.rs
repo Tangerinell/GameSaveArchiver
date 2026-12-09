@@ -2,5 +2,5 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 fn main() {
-    savebackup_timer_lib::run()
+    gamesave_archiver_lib::run()
 }

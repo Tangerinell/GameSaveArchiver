@@ -1,8 +1,8 @@
-# SaveBackup Timer
+# GameSave Archiver
 
 [English](README.md) | **简体中文**
 
-SaveBackup Timer 是一款轻量的 Windows 桌面应用，用于自动备份游戏存档文件夹。它可以按设定的时间间隔，或在指定游戏进程运行时，创建带时间戳的 ZIP 归档。
+GameSave Archiver 是一款轻量的 Windows 桌面应用，用于自动备份游戏存档文件夹。它可以按设定的时间间隔，或在指定游戏进程运行时，创建带时间戳的 ZIP 归档。
 
 ## 功能
 
@@ -18,7 +18,7 @@ SaveBackup Timer 是一款轻量的 Windows 桌面应用，用于自动备份游
 
 ## 下载与运行
 
-从仓库的 **Releases** 页面下载最新的便携版 ZIP，解压到可写文件夹后运行 `SaveBackupTimer.exe`。无需安装程序。
+从仓库的 **Releases** 页面下载最新的便携版 ZIP，解压到可写文件夹后运行 `GameSaveArchiver.exe`。无需安装程序。
 
 Windows 需要 Microsoft Edge WebView2 运行时。多数 Windows 系统已自带。
 
@@ -51,9 +51,9 @@ Windows 需要 Microsoft Edge WebView2 运行时。多数 Windows 系统已自�
 
 ## 数据与隐私
 
-任务配置、预设、主题、界面缩放和归档历史都保存在 `SaveBackupTimer.exe` 同级的 `data` 文件夹中。移动便携版应用时，请将该文件夹与可执行文件一起移动。
+任务配置、预设、主题、界面缩放和归档历史都保存在 `GameSaveArchiver.exe` 同级的 `data` 文件夹中。移动便携版应用时，请将该文件夹与可执行文件一起移动。
 
-SaveBackup Timer 不会上传存档文件或配置。归档只会写入每个任务或预设中选择的位置。
+GameSave Archiver 不会上传存档文件或配置。归档只会写入每个任务或预设中选择的位置。
 
 ## 从源码构建
 
@@ -87,6 +87,15 @@ npm run package:portable
 ```
 
 打包产物写入 `portable-release/`。构建输出和 Rust 依赖保存在被忽略的 `src-tauri/target/` 目录中。
+
+### 应用图标
+
+`app-icon.png` 是图标的源文件。修改配色或形状后重新生成，再导出到各平台尺寸：
+
+```powershell
+python scripts/generate-icon.py
+npm run tauri icon app-icon.png
+```
 
 ## 技术栈
 

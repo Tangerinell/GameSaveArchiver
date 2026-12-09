@@ -23,6 +23,9 @@ use uuid::Uuid;
 use walkdir::WalkDir;
 use zip::{CompressionMethod, ZipArchive, ZipWriter, write::SimpleFileOptions};
 
+const TASK_MARKER: &str = ".gamesave-task";
+const LEGACY_TASK_MARKER: &str = ".savebackup-task";
+
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct ArchiveTask {
@@ -690,17 +693,23 @@ fn task_archive_dir(target: &Path, task: &ArchiveTask) -> std::io::Result<PathBu
         } else {
             target.join(format!("{name} ({number})"))
         };
-        let owner = folder.join(".savebackup-task");
+        let owner = folder.join(TASK_MARKER);
+        let legacy_owner = folder.join(LEGACY_TASK_MARKER);
         match fs::create_dir(&folder) {
             Ok(()) => {
                 fs::write(owner, &task.id)?;
                 return Ok(folder);
             }
             Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
+                let owned = fs::read_to_string(&owner).is_ok_and(|id| id == task.id)
+                    || fs::read_to_string(&legacy_owner).is_ok_and(|id| id == task.id);
                 if fs::symlink_metadata(&folder)?.is_dir()
                     && fs::canonicalize(&folder)? == folder
-                    && fs::read_to_string(owner).is_ok_and(|id| id == task.id)
+                    && owned
                 {
+                    if !owner.exists() {
+                        let _ = fs::write(&owner, &task.id);
+                    }
                     return Ok(folder);
                 }
             }
@@ -938,8 +947,7 @@ pub fn run() {
         .plugin(tauri_plugin_opener::init())
         .plugin(
             tauri_plugin_autostart::Builder::new()
-                // Preserve the existing Windows startup entry across the product rename.
-                .app_name("SaveBackup")
+                .app_name("GameSave Archiver")
                 .args(["--hidden"])
                 .build(),
         )
@@ -972,7 +980,7 @@ pub fn run() {
             let quit = MenuItem::with_id(app, "quit", "退出", true, None::<&str>)?;
             let menu = Menu::with_items(app, &[&show, &pause, &resume, &quit])?;
             TrayIconBuilder::new()
-                .tooltip("SaveBackup Timer")
+                .tooltip("GameSave Archiver")
                 .icon(app.default_window_icon().ok_or("找不到托盘图标")?.clone())
                 .menu(&menu)
                 .on_menu_event(|app, event| match event.id().as_ref() {
@@ -1128,7 +1136,7 @@ mod tests {
         let task_dir = target.join("Test");
         fs::create_dir(&source).unwrap();
         fs::create_dir_all(&task_dir).unwrap();
-        fs::write(task_dir.join(".savebackup-task"), "test").unwrap();
+        fs::write(task_dir.join(TASK_MARKER), "test").unwrap();
         let file = File::create(source.join("save.dat")).unwrap();
         let modified = DateTime::parse_from_rfc3339("2024-05-06T12:34:56Z").unwrap();
         file.set_modified(modified.into()).unwrap();

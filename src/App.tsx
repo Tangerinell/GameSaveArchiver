@@ -35,7 +35,7 @@ const intervalLabels: Record<IntervalUnit, string> = {
   minutes: "分钟",
   hours: "小时",
 };
-const repositoryUrl = "https://github.com/Tangerinell/SaveBackupTimer";
+const repositoryUrl = "https://github.com/Tangerinell/GameSaveArchiver";
 
 type Task = {
   id: string;
@@ -563,8 +563,11 @@ function App() {
             <Archive size={19} strokeWidth={2.2} />
           </div>
           <div>
-            <strong>SaveBackup Timer</strong>
-            <span>GAME SAVE ARCHIVE</span>
+            <strong>
+              GameSave
+              <br />
+              Archiver
+            </strong>
           </div>
         </div>
         <nav className="sidebar-nav" aria-label="主菜单">
@@ -605,7 +608,7 @@ function App() {
       <main className="main-area">
         <header className="topbar">
           <div className="breadcrumb">
-            SaveBackup Timer <span>/</span> {sectionTitles[activeSection]}
+            GameSave Archiver <span>/</span> {sectionTitles[activeSection]}
           </div>
           <div className="topbar-actions">
             <button className="theme-toggle" onClick={() => void toggleTheme()}>
@@ -1059,7 +1062,7 @@ function App() {
               <section className="settings-section settings-startup">
                 <div>
                   <h2>开机自启</h2>
-                  <p>登录 Windows 时在后台启动 SaveBackup Timer</p>
+                  <p>登录 Windows 时在后台启动 GameSave Archiver</p>
                 </div>
                 <button
                   type="button"
@@ -1220,7 +1223,7 @@ function App() {
                       className="about-link"
                       onClick={() => void openUrl(repositoryUrl)}
                     >
-                      Tangerinell/SaveBackupTimer
+                      Tangerinell/GameSaveArchiver
                       <ExternalLink size={13} />
                     </button>
                   </div>
@@ -1230,7 +1233,7 @@ function App() {
           )}
 
           <footer className="page-footer">
-            <span>SaveBackup Timer 会在后台持续运行</span>
+            <span>GameSave Archiver 会在后台持续运行</span>
             <span>任务配置保存在本机</span>
           </footer>
         </div>

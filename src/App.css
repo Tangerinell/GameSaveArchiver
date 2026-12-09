@@ -78,15 +78,8 @@ button {
 .brand strong {
   display: block;
   font-size: 15px;
-  letter-spacing: 0.2px;
-}
-.brand span {
-  display: block;
-  margin-top: 2px;
-  font-size: 9px;
-  color: #9a9caf;
-  font-weight: 700;
-  letter-spacing: 1.3px;
+  letter-spacing: 0.1px;
+  line-height: 1.2;
 }
 .nav-label {
   font-size: 10px;
@@ -1283,6 +1276,9 @@ button {
   .sidebar {
     width: 190px;
   }
+  .brand strong {
+    font-size: 12.5px;
+  }
   .content {
     padding: 28px 25px 20px;
   }
@@ -1345,7 +1341,6 @@ button {
   border-color: #303243;
 }
 
-:root[data-theme="dark"] .brand span,
 :root[data-theme="dark"] .nav-label,
 :root[data-theme="dark"] .safe-card span,
 :root[data-theme="dark"] .version-line,
