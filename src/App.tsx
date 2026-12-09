@@ -274,7 +274,16 @@ function App() {
   }, [data.theme]);
 
   useEffect(() => {
-    document.documentElement.style.zoom = `${data.uiScalePercent}%`;
+    const scale = data.uiScalePercent / 100;
+    document.documentElement.style.setProperty("--ui-scale", String(scale));
+    document.documentElement.style.setProperty(
+      "--ui-app-width",
+      `${100 / scale}vw`,
+    );
+    document.documentElement.style.setProperty(
+      "--ui-app-height",
+      `${100 / scale}dvh`,
+    );
   }, [data.uiScalePercent]);
 
   async function changeUiScale(scale: number) {
