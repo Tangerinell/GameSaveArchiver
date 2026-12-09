@@ -13,22 +13,22 @@ try {
 
     $config = Get-Content "src-tauri\tauri.conf.json" -Raw | ConvertFrom-Json
     $version = $config.version
-    $executable = "src-tauri\target\release\savebackup.exe"
+    $executable = "src-tauri\target\release\savebackup_timer.exe"
     if (-not (Test-Path -LiteralPath $executable)) {
         throw "Release executable was not created: $executable"
     }
 
     $outputDirectory = "portable-release"
-    $packageDirectory = Join-Path $outputDirectory "SaveBackup"
+    $packageDirectory = Join-Path $outputDirectory "SaveBackupTimer"
     New-Item -ItemType Directory -Path $packageDirectory -Force | Out-Null
-    Copy-Item -LiteralPath $executable -Destination (Join-Path $packageDirectory "SaveBackup.exe") -Force
+    Copy-Item -LiteralPath $executable -Destination (Join-Path $packageDirectory "SaveBackupTimer.exe") -Force
 
     $portableReadme = @"
-SaveBackup $version - Portable Windows application
+SaveBackup Timer $version - Portable Windows application
 
-Extract SaveBackup.exe and README.txt into a writable folder, then run SaveBackup.exe.
+Extract SaveBackupTimer.exe and README.txt into a writable folder, then run SaveBackupTimer.exe.
 
-Settings and archive history are saved in the data folder beside SaveBackup.exe. Keep this folder with the executable when moving the app.
+Settings and archive history are saved in the data folder beside SaveBackupTimer.exe. Keep this folder with the executable when moving the app.
 
 If you enable startup at sign-in, keep the app in the same location. After moving the app, turn startup off and on again in the app.
 
@@ -36,7 +36,7 @@ Windows requires the Microsoft Edge WebView2 Runtime.
 "@
     Set-Content -LiteralPath (Join-Path $packageDirectory "README.txt") -Value $portableReadme -Encoding utf8
 
-    $baseName = "SaveBackup_${version}_x64_portable"
+    $baseName = "SaveBackupTimer_${version}_x64_portable"
     $existingPackages = Get-ChildItem -LiteralPath $outputDirectory -File -Filter "$baseName*.zip" -ErrorAction SilentlyContinue
     $revisions = $existingPackages | ForEach-Object {
         if ($_.BaseName -match "_r([0-9]+)$") { [int]$Matches[1] }
@@ -45,7 +45,7 @@ Windows requires the Microsoft Edge WebView2 Runtime.
     $revision = [Math]::Max(2, (($revisions | Measure-Object -Maximum).Maximum + 1))
     $zipPath = Join-Path $outputDirectory "${baseName}_r$revision.zip"
     Compress-Archive -Path @(
-        (Join-Path $packageDirectory "SaveBackup.exe"),
+        (Join-Path $packageDirectory "SaveBackupTimer.exe"),
         (Join-Path $packageDirectory "README.txt")
     ) -DestinationPath $zipPath -CompressionLevel Optimal -Force
 

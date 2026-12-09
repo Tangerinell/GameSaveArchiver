@@ -1,43 +1,97 @@
-# SaveBackup
+# SaveBackup Timer
 
-一个 Windows 桌面工具，用于定时创建游戏存档目录的 ZIP 归档。应用使用 Tauri 2、Rust 和 React/TypeScript。
+SaveBackup Timer is a lightweight Windows desktop app for automatically backing up game save folders. It creates timestamped ZIP archives on a schedule or while a selected game process is running.
 
-## 功能
+## Features
 
-- 为多个存档目录分别设置归档位置、间隔和保留份数
-- 可选监视一个游戏程序，检测到游戏运行时立即归档，退出后再归档一次
-- 显示所选游戏进程是否运行，并区分自动归档与定时归档的启停操作
-- 归档写入临时文件并读取校验，校验成功后才保存正式 ZIP
-- 托盘常驻、关闭窗口后隐藏、开机自启和任务状态持久化
-- 归档间隔支持秒、分钟或小时，可同时限制保留份数及 ZIP 总大小
-- 归档记录先按任务分类，可单条删除，也可清除单个任务或全部历史
+- Create separate backup tasks for multiple save folders.
+- Schedule backups every few seconds, minutes, or hours.
+- Optionally monitor a selected game executable and archive when it starts, periodically while it runs, and once more when it exits.
+- Choose a destination folder for each task or reuse named archive presets.
+- Limit retained archives by both count and total size.
+- Validate each ZIP before keeping it and preserve source file modification times.
+- Keep running in the Windows notification area, with optional startup at sign-in.
+- Browse history by task and choose whether deleting history also deletes its ZIP files.
+- Switch between light and dark themes and adjust the interface scale.
 
-## Windows 开发环境
+## Download and run
 
-- Rust stable MSVC toolchain
-- Visual Studio 2022 Build Tools，包含 Desktop development with C++
-- WebView2 Runtime
-- Node.js 20.19+ 或 22.12+
+Download the latest portable ZIP from the repository's **Releases** page, extract it to a writable folder, and run `SaveBackupTimer.exe`. No installer is required.
 
-## 开发
+Windows needs the Microsoft Edge WebView2 Runtime. Many Windows systems already include it.
+
+Keep the extracted folder in a stable location if startup at sign-in is enabled. If you move the app, turn startup off and on again from Settings.
+
+## Getting started
+
+1. Select **New task** and enter a task name.
+2. Choose the folder that contains the game's save files.
+3. Choose a named preset or leave **Follow global settings** turned off to configure this task independently.
+4. Set the backup interval and retention limits.
+5. Optionally select the game's `.exe` to enable process monitoring.
+6. Save the task, then select **Enable automatic** or **Enable schedule**.
+
+When a monitored task has no archive folder configured, saving prompts you to choose one. The game process status is shown on its task card. **Archive now** always creates a manual backup, independently of automatic monitoring or the schedule.
+
+In **Settings**, create named archive presets and choose the startup, theme, and interface scale options. Tasks that follow a preset use its current values, so edits to that preset apply to those tasks.
+
+## Archive layout and retention
+
+Each task writes archives to a folder named after the task inside its selected archive directory. If that folder name is already owned by another task, a numbered folder is used.
+
+Archives are timestamped ZIP files. A new archive is validated before it is retained. Cleanup then removes the oldest managed ZIP files until both the configured count and total-size limits are met. Set the size limit to `0` to disable it. ZIP files created by other tools are left alone.
+
+## History
+
+The history page first groups records by task. Open a task to browse its backups, open a ZIP with the Windows default app, delete one record, clear that task's history, or clear all history.
+
+By default, deleting history removes only its record. Change **Settings → Delete archive records** to also delete the corresponding ZIP files. File deletion cannot be undone.
+
+## Data and privacy
+
+Task configuration, presets, theme, interface scale, and archive history are stored in a `data` folder beside `SaveBackupTimer.exe`. Keep this folder with the executable when moving the portable app.
+
+SaveBackup Timer does not upload save files or configuration. Archives are written to the locations selected in each task or preset.
+
+## Build from source
+
+### Requirements
+
+- Windows 10 or later
+- Node.js 20.19+ or 22.12+
+- Rust stable with the MSVC toolchain
+- Visual Studio 2022 Build Tools with **Desktop development with C++**
+- Microsoft Edge WebView2 Runtime
+
+### Development
 
 ```powershell
 npm install
 npm run tauri dev
 ```
 
-## 打包便携版
+### Production build
+
+Build the desktop executable without an installer:
+
+```powershell
+npm run tauri build -- --no-bundle
+```
+
+Create a portable ZIP containing the executable and a short readme:
 
 ```powershell
 npm run package:portable
 ```
 
-便携版 ZIP 输出到 `portable-release/`。程序不需要安装，解压后运行 `SaveBackup.exe`。任务配置和记录保存在程序旁边的 `data/` 文件夹中，因此整个目录可以一起迁移。启用开机自启后，请保持程序目录位置不变。Windows 需要 WebView2 Runtime。
+The package is written to `portable-release/`. Build output and Rust dependencies are kept in the ignored `src-tauri/target/` directory.
 
-## 数据位置
+## Tech stack
 
-任务配置和归档记录保存在 `SaveBackup.exe` 旁边的 `data/` 文件夹中。左下角的「设置」可配置开机自启、界面缩放和多个命名归档预设。任务可以选择默认配置、命名预设或独立设置。勾选「跟随全局配置」后，任务会持续应用当前选择的配置，修改对应预设即可同步更新关联任务。
+- [Tauri 2](https://tauri.app/) and Rust for the desktop shell, archive worker, process monitoring, and Windows integration.
+- React and TypeScript for the interface.
+- ZIP archives are created and validated locally.
 
-「设置」中的删除方式可以选择仅移除历史记录，或同时删除对应 ZIP 文件。默认只删除记录。
+## License
 
-新归档保存在每条任务所选目录下的同名子文件夹中。遇到同名目录会使用编号区分。旧版按任务 ID 保存的 ZIP 保留在原目录，历史记录仍指向原文件。保留规则在当前任务子目录内执行。
+No license file is currently included. All rights are reserved unless the copyright holder grants permission.

@@ -938,6 +938,8 @@ pub fn run() {
         .plugin(tauri_plugin_opener::init())
         .plugin(
             tauri_plugin_autostart::Builder::new()
+                // Preserve the existing Windows startup entry across the product rename.
+                .app_name("SaveBackup")
                 .args(["--hidden"])
                 .build(),
         )
@@ -970,7 +972,7 @@ pub fn run() {
             let quit = MenuItem::with_id(app, "quit", "退出", true, None::<&str>)?;
             let menu = Menu::with_items(app, &[&show, &pause, &resume, &quit])?;
             TrayIconBuilder::new()
-                .tooltip("SaveBackup")
+                .tooltip("SaveBackup Timer")
                 .icon(app.default_window_icon().ok_or("找不到托盘图标")?.clone())
                 .menu(&menu)
                 .on_menu_event(|app, event| match event.id().as_ref() {
