@@ -74,6 +74,7 @@ type ViewState = {
   archiveDefaults: ArchiveDefaults;
   archivePresets: { id: string; name: string; defaults: ArchiveDefaults }[];
   uiScalePercent: number;
+  deleteArchiveFile: boolean;
 };
 type Draft = Omit<Task, "lastArchive" | "lastError">;
 
@@ -200,6 +201,7 @@ function App() {
     archiveDefaults: initialDefaults,
     archivePresets: [],
     uiScalePercent: 100,
+    deleteArchiveFile: false,
   });
   const [draft, setDraft] = useState<Draft | null>(null);
   const [busyId, setBusyId] = useState<string | null>(null);
@@ -816,7 +818,9 @@ function App() {
                       onClick={() => {
                         if (
                           window.confirm(
-                            "删除这条归档记录？磁盘上的 ZIP 文件会保留。",
+                            data.deleteArchiveFile
+                              ? "删除这条记录和磁盘上的 ZIP 文件？此操作无法撤销。"
+                              : "删除这条归档记录？磁盘上的 ZIP 文件会保留。",
                           )
                         ) {
                           void run(() =>
@@ -890,6 +894,36 @@ function App() {
                   </span>
                   {data.autostart ? "已开启" : "已关闭"}
                 </button>
+              </section>
+              <section className="settings-section settings-delete-records">
+                <div className="settings-section-heading">
+                  <div>
+                    <h2>删除归档记录</h2>
+                    <p>
+                      {data.deleteArchiveFile
+                        ? "删除记录时也会删除对应的 ZIP 文件。"
+                        : "删除记录只会移除列表条目，ZIP 文件会保留。"}
+                    </p>
+                  </div>
+                </div>
+                <label className="field-label">
+                  删除方式
+                  <select
+                    className="app-select"
+                    value={data.deleteArchiveFile ? "file" : "record"}
+                    disabled={loading}
+                    onChange={(event) =>
+                      void run(() =>
+                        invoke("set_delete_archive_file", {
+                          deleteFile: event.target.value === "file",
+                        }),
+                      )
+                    }
+                  >
+                    <option value="record">仅删除记录，保留 ZIP</option>
+                    <option value="file">删除记录并删除 ZIP</option>
+                  </select>
+                </label>
               </section>
               <form
                 className="settings-section settings-defaults"

@@ -113,6 +113,8 @@ struct AppData {
     archive_presets: Vec<ArchivePreset>,
     #[serde(default = "default_ui_scale")]
     ui_scale_percent: u16,
+    #[serde(default)]
+    delete_archive_file: bool,
 }
 
 impl Default for AppData {
@@ -124,6 +126,7 @@ impl Default for AppData {
             archive_defaults: ArchiveDefaults::default(),
             archive_presets: Vec::new(),
             ui_scale_percent: default_ui_scale(),
+            delete_archive_file: false,
         }
     }
 }
@@ -205,6 +208,7 @@ struct ViewState {
     archive_defaults: ArchiveDefaults,
     archive_presets: Vec<ArchivePreset>,
     ui_scale_percent: u16,
+    delete_archive_file: bool,
 }
 
 fn show_main_window(app: &AppHandle) {
@@ -227,6 +231,7 @@ fn get_state(app: AppHandle, state: State<'_, AppState>) -> Result<ViewState, St
         archive_defaults: data.archive_defaults.clone(),
         archive_presets: data.archive_presets.clone(),
         ui_scale_percent: data.ui_scale_percent,
+        delete_archive_file: data.delete_archive_file,
     })
 }
 
@@ -239,6 +244,17 @@ fn set_ui_scale(scale: u16, state: State<'_, AppState>) -> Result<(), String> {
     let previous = std::mem::replace(&mut data.ui_scale_percent, scale);
     if let Err(error) = state.write_data(&data) {
         data.ui_scale_percent = previous;
+        return Err(error);
+    }
+    Ok(())
+}
+
+#[tauri::command]
+fn set_delete_archive_file(delete_file: bool, state: State<'_, AppState>) -> Result<(), String> {
+    let mut data = state.data.lock().map_err(|_| "配置锁定失败".to_string())?;
+    let previous = std::mem::replace(&mut data.delete_archive_file, delete_file);
+    if let Err(error) = state.write_data(&data) {
+        data.delete_archive_file = previous;
         return Err(error);
     }
     Ok(())
@@ -438,6 +454,19 @@ fn archive_now(id: String, app: AppHandle) -> Result<ArchiveRecord, String> {
 #[tauri::command]
 fn delete_archive_record(id: String, state: State<'_, AppState>) -> Result<(), String> {
     let mut data = state.data.lock().map_err(|_| "配置锁定失败".to_string())?;
+    if data.delete_archive_file {
+        let path = data
+            .history
+            .iter()
+            .find(|record| record.id == id)
+            .map(|record| PathBuf::from(&record.path))
+            .ok_or("找不到这条归档记录")?;
+        match fs::remove_file(path) {
+            Ok(()) => {}
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(error) => return Err(format!("无法删除 ZIP 文件：{error}")),
+        }
+    }
     data.history.retain(|record| record.id != id);
     drop(data);
     state.save()
@@ -924,6 +953,7 @@ pub fn run() {
             get_state,
             set_theme,
             set_ui_scale,
+            set_delete_archive_file,
             set_archive_defaults,
             save_task,
             save_task_with_archive_directory,
@@ -956,6 +986,7 @@ mod tests {
     #[test]
     fn new_and_legacy_configurations_default_to_full_size_ui() {
         assert_eq!(AppData::default().ui_scale_percent, 100);
+        assert!(!AppData::default().delete_archive_file);
         let legacy: AppData = serde_json::from_str(r#"{"tasks":[],"history":[]}"#).unwrap();
         assert_eq!(legacy.ui_scale_percent, 100);
     }
