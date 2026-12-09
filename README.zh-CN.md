@@ -80,7 +80,7 @@ npm run tauri dev
 npm run tauri build -- --no-bundle
 ```
 
-创建包含可执行文件和简短说明的便携版 ZIP：
+创建仅包含可执行文件的便携版 ZIP：
 
 ```powershell
 npm run package:portable

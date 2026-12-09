@@ -23,19 +23,6 @@ try {
     New-Item -ItemType Directory -Path $packageDirectory -Force | Out-Null
     Copy-Item -LiteralPath $executable -Destination (Join-Path $packageDirectory "SaveBackupTimer.exe") -Force
 
-    $portableReadme = @"
-SaveBackup Timer $version - Portable Windows application
-
-Extract SaveBackupTimer.exe and README.txt into a writable folder, then run SaveBackupTimer.exe.
-
-Settings and archive history are saved in the data folder beside SaveBackupTimer.exe. Keep this folder with the executable when moving the app.
-
-If you enable startup at sign-in, keep the app in the same location. After moving the app, turn startup off and on again in the app.
-
-Windows requires the Microsoft Edge WebView2 Runtime.
-"@
-    Set-Content -LiteralPath (Join-Path $packageDirectory "README.txt") -Value $portableReadme -Encoding utf8
-
     $baseName = "SaveBackupTimer_${version}_x64_portable"
     $existingPackages = Get-ChildItem -LiteralPath $outputDirectory -File -Filter "$baseName*.zip" -ErrorAction SilentlyContinue
     if ($existingPackages) {
@@ -49,10 +36,8 @@ Windows requires the Microsoft Edge WebView2 Runtime.
     else {
         $zipPath = Join-Path $outputDirectory "$baseName.zip"
     }
-    Compress-Archive -Path @(
-        (Join-Path $packageDirectory "SaveBackupTimer.exe"),
-        (Join-Path $packageDirectory "README.txt")
-    ) -DestinationPath $zipPath -CompressionLevel Optimal -Force
+    Compress-Archive -Path (Join-Path $packageDirectory "SaveBackupTimer.exe") `
+        -DestinationPath $zipPath -CompressionLevel Optimal -Force
 
     Write-Output "Portable package created: $((Resolve-Path -LiteralPath $zipPath).Path)"
 }

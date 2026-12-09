@@ -80,7 +80,7 @@ Build the desktop executable without an installer:
 npm run tauri build -- --no-bundle
 ```
 
-Create a portable ZIP containing the executable and a short readme:
+Create a portable ZIP containing only the executable:
 
 ```powershell
 npm run package:portable
