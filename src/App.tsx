@@ -175,8 +175,8 @@ function App() {
             <Archive size={19} strokeWidth={2.2} />
           </div>
           <div>
-            <strong>存档管家</strong>
-            <span>GAME ARCHIVE</span>
+            <strong>SaveBackup</strong>
+            <span>GAME SAVE ARCHIVE</span>
           </div>
         </div>
         <div className="nav-label">工作区</div>
@@ -214,7 +214,7 @@ function App() {
       <main className="main-area">
         <header className="topbar">
           <div className="breadcrumb">
-            存档管家 <span>/</span>{" "}
+            SaveBackup <span>/</span>{" "}
             {activeSection === "tasks" ? "归档任务" : "归档记录"}
           </div>
           <button
@@ -515,7 +515,7 @@ function App() {
           )}
 
           <footer className="page-footer">
-            <span>存档管家会在后台持续运行</span>
+            <span>SaveBackup 会在后台持续运行</span>
             <span>任务配置保存在本机</span>
           </footer>
         </div>

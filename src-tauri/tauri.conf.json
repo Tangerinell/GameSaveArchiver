@@ -1,8 +1,8 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
-  "productName": "游戏存档管家",
+  "productName": "SaveBackup",
   "version": "0.1.0",
-  "identifier": "com.codex.gamearchive",
+  "identifier": "com.codex.savebackup",
   "build": {
     "beforeDevCommand": "npm run dev",
     "devUrl": "http://localhost:1420",
@@ -12,7 +12,7 @@
   "app": {
     "windows": [
       {
-        "title": "游戏存档管家",
+        "title": "SaveBackup",
         "width": 1100,
         "height": 760,
         "minWidth": 860,

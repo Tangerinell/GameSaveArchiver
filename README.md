@@ -1,4 +1,4 @@
-# 游戏存档管家
+# SaveBackup
 
 一个 Windows 桌面工具，用于定时创建游戏存档目录的 ZIP 归档。应用使用 Tauri 2、Rust 和 React/TypeScript。
 
