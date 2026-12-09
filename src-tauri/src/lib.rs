@@ -412,7 +412,11 @@ pub fn run() {
             show_main_window(app)
         }))
         .setup(|app| {
-            let config_dir = app.path().app_config_dir()?;
+            let executable_dir = std::env::current_exe()?
+                .parent()
+                .map(Path::to_path_buf)
+                .ok_or_else(|| std::io::Error::other("Cannot resolve the executable folder"))?;
+            let config_dir = executable_dir.join("data");
             fs::create_dir_all(&config_dir)?;
             let file = config_dir.join("tasks.json");
             let data = if file.exists() {

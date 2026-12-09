@@ -24,14 +24,14 @@ npm install
 npm run tauri dev
 ```
 
-## 构建安装包
+## 打包便携版
 
 ```powershell
-npm run tauri build
+npm run package:portable
 ```
 
-Windows 安装包位于 `src-tauri/target/release/bundle/`。
+便携版 ZIP 输出到 `portable-release/`。程序不需要安装，解压后运行 `SaveBackup.exe`。任务配置和记录保存在程序旁边的 `data/` 文件夹中，因此整个目录可以一起迁移。启用开机自启后，请保持程序目录位置不变。Windows 需要 WebView2 Runtime。
 
 ## 数据位置
 
-任务配置和归档记录保存在当前 Windows 用户的应用配置目录中。归档 ZIP 保存在每条任务指定的目录下，以任务 ID 分开存储。
+任务配置和归档记录保存在 `SaveBackup.exe` 旁边的 `data/` 文件夹中。归档 ZIP 保存在每条任务指定的目录下，以任务 ID 分开存储。
