@@ -30,6 +30,10 @@ button {
   background: #f6f7fb;
 }
 .sidebar {
+  position: sticky;
+  top: 0;
+  height: 100vh;
+  overflow-y: auto;
   width: 230px;
   flex-shrink: 0;
   background: #fff;
@@ -334,8 +338,14 @@ button {
   font-weight: 500;
 }
 .summary-card.summary-note {
+  height: auto;
+  min-height: 80px;
   gap: 9px;
   background: #fbfcff;
+}
+.summary-note > div:last-child {
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 .note-check {
   width: 26px;
@@ -356,7 +366,7 @@ button {
   color: #9a9dab;
   display: block;
   margin-top: 5px;
-  white-space: nowrap;
+  white-space: normal;
 }
 .section-head,
 .history-head {
@@ -783,7 +793,7 @@ button {
   color: #595c6b;
   margin-bottom: 13px;
 }
-.field-label > input,
+.field-label > :is(input, select),
 .path-input {
   width: 100%;
   height: 36px;
@@ -792,13 +802,14 @@ button {
   border-radius: 7px;
   background: #fff;
 }
-.field-label > input {
+.field-label > :is(input, select) {
+  font-family: inherit;
   padding: 0 10px;
   outline: 0;
   color: #343746;
   font-size: 10px;
 }
-.field-label > input:focus,
+.field-label > :is(input, select):focus,
 .path-input:focus-within {
   border-color: #a99bed;
   box-shadow: 0 0 0 3px #edeaff;
@@ -838,6 +849,55 @@ button {
   grid-template-columns: 1fr 1fr;
   gap: 12px;
 }
+.settings-page {
+  max-width: 620px;
+}
+.settings-startup {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding-bottom: 20px;
+}
+.settings-defaults {
+  border-top: 1px solid #e5e7ee;
+  padding-top: 20px;
+}
+:root[data-theme="dark"] .settings-defaults {
+  border-color: #303243;
+}
+.settings-page h2 {
+  margin: 0;
+  font-size: 15px;
+}
+.settings-defaults fieldset {
+  min-width: 0;
+  border: 0;
+  margin: 16px 0 0;
+  padding: 0;
+}
+.settings-feedback {
+  align-self: center;
+  font-size: 12px;
+}
+.field-label.follow-global {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+}
+.field-label.follow-global > input {
+  width: auto;
+  height: auto;
+  margin: 0;
+}
+.task-archive-fields {
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+.task-archive-fields:disabled {
+  opacity: 0.75;
+}
 .field-hint {
   font-weight: 400;
   font-size: 9px;
@@ -872,5 +932,273 @@ button {
   }
   .summary-grid {
     grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+.topbar-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.theme-toggle {
+  height: 32px;
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 0 9px;
+  border: 1px solid #e8e9ef;
+  border-radius: 8px;
+  background: #fff;
+  color: #777b8c;
+  font-size: 11px;
+}
+
+.theme-toggle:hover {
+  border-color: #d8d2fa;
+  color: #654ee0;
+}
+
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  color: #e7e8f0;
+  background: #151720;
+}
+
+:root[data-theme="dark"] body,
+:root[data-theme="dark"] .app-shell {
+  background: #151720;
+}
+
+:root[data-theme="dark"] .sidebar,
+:root[data-theme="dark"] .topbar,
+:root[data-theme="dark"] .summary-card,
+:root[data-theme="dark"] .task-card,
+:root[data-theme="dark"] .empty-card,
+:root[data-theme="dark"] .history-panel,
+:root[data-theme="dark"] .task-modal {
+  background: #1d1f2b;
+  border-color: #303243;
+}
+
+:root[data-theme="dark"] .sidebar,
+:root[data-theme="dark"] .topbar {
+  border-color: #303243;
+}
+
+:root[data-theme="dark"] .brand span,
+:root[data-theme="dark"] .nav-label,
+:root[data-theme="dark"] .safe-card span,
+:root[data-theme="dark"] .version-line,
+:root[data-theme="dark"] .breadcrumb,
+:root[data-theme="dark"] .page-heading p,
+:root[data-theme="dark"] .summary-card > div:last-child > span,
+:root[data-theme="dark"] .summary-card strong small,
+:root[data-theme="dark"] .summary-note span,
+:root[data-theme="dark"] .section-head span,
+:root[data-theme="dark"] .history-head span,
+:root[data-theme="dark"] .task-meta,
+:root[data-theme="dark"] .history-info span,
+:root[data-theme="dark"] .history-size,
+:root[data-theme="dark"] .history-time,
+:root[data-theme="dark"] .empty-card p,
+:root[data-theme="dark"] .page-footer,
+:root[data-theme="dark"] .field-hint,
+:root[data-theme="dark"] .modal-heading p {
+  color: #9da1b4;
+}
+
+:root[data-theme="dark"] .nav-item {
+  color: #b0b3c2;
+}
+
+:root[data-theme="dark"] .nav-item:hover,
+:root[data-theme="dark"] .icon-button:hover {
+  background: #292b39;
+}
+
+:root[data-theme="dark"] .nav-item.selected {
+  color: #c3b6ff;
+  background: #302a48;
+}
+
+:root[data-theme="dark"] .safe-card,
+:root[data-theme="dark"] .summary-note {
+  background: #20222f;
+  border-color: #303243;
+}
+
+:root[data-theme="dark"] .autostart,
+:root[data-theme="dark"] .theme-toggle {
+  color: #c0c2cf;
+  background: #232532;
+  border-color: #383a4b;
+}
+
+:root[data-theme="dark"] .autostart:hover,
+:root[data-theme="dark"] .theme-toggle:hover {
+  color: #c7baff;
+  border-color: #64549a;
+}
+
+:root[data-theme="dark"] .autostart.is-on {
+  color: #c7baff;
+  background: #302a48;
+  border-color: #514574;
+}
+
+:root[data-theme="dark"] .breadcrumb span {
+  color: #626579;
+}
+
+:root[data-theme="dark"] .autostart:not(.is-on) .switch {
+  background: #55586a;
+}
+
+:root[data-theme="dark"] .summary-icon.purple,
+:root[data-theme="dark"] .task-icon,
+:root[data-theme="dark"] .history-file-icon,
+:root[data-theme="dark"] .modal-icon,
+:root[data-theme="dark"] .empty-center {
+  color: #c0b3ff;
+  background: #302a48;
+  border-color: #443b61;
+}
+
+:root[data-theme="dark"] .summary-icon.green,
+:root[data-theme="dark"] .note-check,
+:root[data-theme="dark"] .safe-icon {
+  color: #8ad7ae;
+  background: #263b33;
+}
+
+:root[data-theme="dark"] .summary-icon.amber {
+  color: #f1c679;
+  background: #3b3326;
+}
+
+:root[data-theme="dark"] .task-card:hover {
+  border-color: #514574;
+}
+
+:root[data-theme="dark"] .status-pill.running {
+  color: #91d7b0;
+  background: #263b33;
+}
+
+:root[data-theme="dark"] .status-pill.paused,
+:root[data-theme="dark"] .pause-action,
+:root[data-theme="dark"] .secondary-button {
+  color: #b2b5c4;
+  background: #292b39;
+  border-color: #3a3c4d;
+}
+
+:root[data-theme="dark"] .play-action,
+:root[data-theme="dark"] .path-input button {
+  color: #c3b7ff;
+  background: #302a48;
+  border-color: #453b64;
+}
+
+:root[data-theme="dark"] .icon-button {
+  color: #a4a7b8;
+}
+
+:root[data-theme="dark"] .icon-button:hover {
+  color: #c3b7ff;
+  border-color: #45475a;
+}
+
+:root[data-theme="dark"] .danger-icon:hover {
+  color: #f08b91;
+  background: #3b282e;
+  border-color: #5a373e;
+}
+
+:root[data-theme="dark"] .empty-orbit {
+  border-color: #48415f;
+}
+
+:root[data-theme="dark"] .empty-mini {
+  color: #c0b3ff;
+  background: #282a37;
+  border-color: #414355;
+}
+
+:root[data-theme="dark"] .history-head,
+:root[data-theme="dark"] .history-row,
+:root[data-theme="dark"] .page-footer {
+  border-color: #303243;
+}
+
+:root[data-theme="dark"] .history-empty {
+  color: #a6a9b9;
+}
+
+:root[data-theme="dark"] .error-banner {
+  color: #f0a3a2;
+  background: #392629;
+  border-color: #563337;
+}
+
+:root[data-theme="dark"] .error-banner button {
+  color: #e59a98;
+}
+
+:root[data-theme="dark"] .modal-backdrop {
+  background: #080910bb;
+}
+
+:root[data-theme="dark"] .field-label {
+  color: #d0d2de;
+}
+
+:root[data-theme="dark"] .field-label > :is(input, select),
+:root[data-theme="dark"] .path-input {
+  color: #e1e2eb;
+  background: #191b25;
+  border-color: #3a3c4d;
+}
+
+:root[data-theme="dark"] .path-input input {
+  color: #e1e2eb;
+}
+
+:root[data-theme="dark"] .field-label input::placeholder {
+  color: #777b8f;
+}
+
+:root[data-theme="dark"] .field-label > :is(input, select):focus,
+:root[data-theme="dark"] .path-input:focus-within {
+  border-color: #8a78d0;
+  box-shadow: 0 0 0 3px #37304f;
+}
+
+:root[data-theme="dark"] .close-modal {
+  color: #a5a8b7;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  body,
+  .app-shell,
+  .sidebar,
+  .topbar,
+  .safe-card,
+  .summary-card,
+  .task-card,
+  .empty-card,
+  .history-panel,
+  .history-row,
+  .task-modal,
+  .autostart,
+  .theme-toggle,
+  .path-input,
+  .field-label > :is(input, select) {
+    transition:
+      background-color 180ms ease,
+      color 180ms ease,
+      border-color 180ms ease,
+      box-shadow 180ms ease;
   }
 }

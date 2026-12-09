@@ -36,7 +36,14 @@ Windows requires the Microsoft Edge WebView2 Runtime.
 "@
     Set-Content -LiteralPath (Join-Path $packageDirectory "README.txt") -Value $portableReadme -Encoding utf8
 
-    $zipPath = Join-Path $outputDirectory "SaveBackup_${version}_x64_portable.zip"
+    $baseName = "SaveBackup_${version}_x64_portable"
+    $existingPackages = Get-ChildItem -LiteralPath $outputDirectory -File -Filter "$baseName*.zip" -ErrorAction SilentlyContinue
+    $revisions = $existingPackages | ForEach-Object {
+        if ($_.BaseName -match "_r([0-9]+)$") { [int]$Matches[1] }
+        else { 1 }
+    }
+    $revision = [Math]::Max(2, (($revisions | Measure-Object -Maximum).Maximum + 1))
+    $zipPath = Join-Path $outputDirectory "${baseName}_r$revision.zip"
     Compress-Archive -Path @(
         (Join-Path $packageDirectory "SaveBackup.exe"),
         (Join-Path $packageDirectory "README.txt")

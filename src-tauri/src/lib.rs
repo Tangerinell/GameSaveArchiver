@@ -8,7 +8,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use chrono::{DateTime, Local, Utc};
+use chrono::{DateTime, Datelike, Local, Timelike, Utc};
 use serde::{Deserialize, Serialize};
 use sysinfo::{ProcessesToUpdate, System};
 use tauri::{
@@ -17,6 +17,7 @@ use tauri::{
     tray::{MouseButton, TrayIconBuilder, TrayIconEvent},
 };
 use tauri_plugin_autostart::ManagerExt as AutostartManagerExt;
+use tauri_plugin_opener::OpenerExt;
 use tempfile::NamedTempFile;
 use uuid::Uuid;
 use walkdir::WalkDir;
@@ -29,14 +30,63 @@ struct ArchiveTask {
     name: String,
     source_dir: String,
     archive_dir: String,
-    interval_minutes: u32,
+    #[serde(default)]
+    follow_global: bool,
+    #[serde(default)]
+    preset_id: Option<String>,
+    #[serde(alias = "intervalMinutes")]
+    interval_value: u32,
+    #[serde(default)]
+    interval_unit: IntervalUnit,
     retention_count: u32,
+    #[serde(default)]
+    retention_size_mib: u32,
     game_exe: Option<String>,
     enabled: bool,
     #[serde(default)]
     last_archive: Option<DateTime<Utc>>,
     #[serde(default)]
     last_error: Option<String>,
+}
+
+#[derive(Clone, Copy, Default, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+enum IntervalUnit {
+    Seconds,
+    #[default]
+    Minutes,
+    Hours,
+}
+
+impl ArchiveTask {
+    fn with_defaults(mut self, data: &AppData) -> Self {
+        if self.follow_global {
+            let defaults = self
+                .preset_id
+                .as_ref()
+                .and_then(|id| data.archive_presets.iter().find(|preset| &preset.id == id))
+                .map_or(&data.archive_defaults, |preset| &preset.defaults);
+            self.archive_dir.clone_from(&defaults.archive_dir);
+            self.interval_value = defaults.interval_value;
+            self.interval_unit = defaults.interval_unit;
+            self.retention_count = defaults.retention_count;
+            self.retention_size_mib = defaults.retention_size_mib;
+        }
+        self
+    }
+
+    fn interval(&self) -> Duration {
+        let seconds_per_unit = match self.interval_unit {
+            IntervalUnit::Seconds => 1,
+            IntervalUnit::Minutes => 60,
+            IntervalUnit::Hours => 3600,
+        };
+        Duration::from_secs(u64::from(self.interval_value) * seconds_per_unit)
+    }
+
+    fn retention_bytes(&self) -> u64 {
+        u64::from(self.retention_size_mib) * 1024 * 1024
+    }
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -55,6 +105,50 @@ struct ArchiveRecord {
 struct AppData {
     tasks: Vec<ArchiveTask>,
     history: Vec<ArchiveRecord>,
+    #[serde(default)]
+    theme: Theme,
+    #[serde(default)]
+    archive_defaults: ArchiveDefaults,
+    #[serde(default)]
+    archive_presets: Vec<ArchivePreset>,
+}
+
+#[derive(Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ArchivePreset {
+    id: String,
+    name: String,
+    defaults: ArchiveDefaults,
+}
+
+#[derive(Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ArchiveDefaults {
+    archive_dir: String,
+    interval_value: u32,
+    interval_unit: IntervalUnit,
+    retention_count: u32,
+    retention_size_mib: u32,
+}
+
+impl Default for ArchiveDefaults {
+    fn default() -> Self {
+        Self {
+            archive_dir: String::new(),
+            interval_value: 15,
+            interval_unit: IntervalUnit::Minutes,
+            retention_count: 30,
+            retention_size_mib: 0,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Default, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+enum Theme {
+    #[default]
+    Light,
+    Dark,
 }
 
 struct AppState {
@@ -66,7 +160,11 @@ struct AppState {
 impl AppState {
     fn save(&self) -> Result<(), String> {
         let data = self.data.lock().map_err(|_| "配置锁定失败".to_string())?;
-        let bytes = serde_json::to_vec_pretty(&*data).map_err(|e| e.to_string())?;
+        self.write_data(&data)
+    }
+
+    fn write_data(&self, data: &AppData) -> Result<(), String> {
+        let bytes = serde_json::to_vec_pretty(data).map_err(|e| e.to_string())?;
         let parent = self.file.parent().ok_or("配置目录无效")?;
         fs::create_dir_all(parent).map_err(|e| format!("无法创建配置目录：{e}"))?;
         let mut temp = NamedTempFile::new_in(parent).map_err(|e| format!("无法写入配置：{e}"))?;
@@ -84,6 +182,9 @@ struct ViewState {
     tasks: Vec<ArchiveTask>,
     history: Vec<ArchiveRecord>,
     autostart: bool,
+    theme: Theme,
+    archive_defaults: ArchiveDefaults,
+    archive_presets: Vec<ArchivePreset>,
 }
 
 fn show_main_window(app: &AppHandle) {
@@ -102,29 +203,105 @@ fn get_state(app: AppHandle, state: State<'_, AppState>) -> Result<ViewState, St
         tasks: data.tasks.clone(),
         history: data.history.clone(),
         autostart,
+        theme: data.theme,
+        archive_defaults: data.archive_defaults.clone(),
+        archive_presets: data.archive_presets.clone(),
     })
 }
 
 #[tauri::command]
-fn save_task(task: ArchiveTask, state: State<'_, AppState>) -> Result<(), String> {
-    if task.name.trim().is_empty() {
-        return Err("请填写任务名称".into());
+fn set_archive_defaults(
+    defaults: ArchiveDefaults,
+    preset_id: Option<String>,
+    name: Option<String>,
+    state: State<'_, AppState>,
+) -> Result<(), String> {
+    validate_archive_limits(defaults.interval_value, defaults.retention_count)?;
+    if !defaults.archive_dir.trim().is_empty() && !Path::new(&defaults.archive_dir).is_absolute() {
+        return Err("默认归档目录须为绝对路径".into());
     }
-    if task.interval_minutes == 0 {
-        return Err("归档间隔至少为 1 分钟".into());
+    let mut data = state.data.lock().map_err(|_| "配置锁定失败".to_string())?;
+    let previous_dir = match preset_id.as_ref() {
+        Some(id) => data
+            .archive_presets
+            .iter()
+            .find(|preset| &preset.id == id)
+            .map(|preset| preset.defaults.archive_dir.as_str()),
+        None => Some(data.archive_defaults.archive_dir.as_str()),
+    };
+    if previous_dir != Some(defaults.archive_dir.as_str()) {
+        for task in data
+            .tasks
+            .iter()
+            .filter(|task| task.follow_global && task.preset_id == preset_id)
+        {
+            archive_paths(&task.source_dir, &defaults.archive_dir)
+                .map_err(|error| format!("任务“{}”：{error}", task.name))?;
+        }
     }
-    if task.retention_count == 0 {
+    if let Some(id) = preset_id {
+        let name = name.as_deref().unwrap_or_default().trim();
+        if name.is_empty() {
+            return Err("请填写预设名称".into());
+        }
+        if data
+            .archive_presets
+            .iter()
+            .any(|preset| preset.id != id && preset.name == name)
+        {
+            return Err("已有同名预设".into());
+        }
+        let previous = data.archive_presets.clone();
+        let preset = ArchivePreset {
+            id: id.clone(),
+            name: name.into(),
+            defaults,
+        };
+        if let Some(existing) = data
+            .archive_presets
+            .iter_mut()
+            .find(|preset| preset.id == id)
+        {
+            *existing = preset;
+        } else {
+            data.archive_presets.push(preset);
+        }
+        if let Err(error) = state.write_data(&data) {
+            data.archive_presets = previous;
+            return Err(error);
+        }
+        return Ok(());
+    }
+    let previous = std::mem::replace(&mut data.archive_defaults, defaults);
+    if let Err(error) = state.write_data(&data) {
+        data.archive_defaults = previous;
+        return Err(error);
+    }
+    Ok(())
+}
+
+fn validate_archive_limits(interval: u32, retention: u32) -> Result<(), String> {
+    if interval == 0 {
+        return Err("归档间隔至少为 1 个所选单位".into());
+    }
+    if retention == 0 {
         return Err("至少保留 1 份归档".into());
     }
-    let source = fs::canonicalize(&task.source_dir).map_err(|e| format!("源目录无效：{e}"))?;
-    let target = PathBuf::from(&task.archive_dir);
-    fs::create_dir_all(&target).map_err(|e| format!("无法创建归档目录：{e}"))?;
-    let target = fs::canonicalize(target).map_err(|e| format!("归档目录无效：{e}"))?;
-    if !source.is_dir() {
-        return Err("源路径必须是一个目录".into());
-    }
-    if target.starts_with(&source) {
-        return Err("归档目录不能位于源目录内部".into());
+    Ok(())
+}
+
+#[tauri::command]
+fn set_theme(theme: Theme, state: State<'_, AppState>) -> Result<(), String> {
+    let mut data = state.data.lock().map_err(|_| "配置锁定失败".to_string())?;
+    data.theme = theme;
+    drop(data);
+    state.save()
+}
+
+#[tauri::command]
+fn save_task(mut task: ArchiveTask, state: State<'_, AppState>) -> Result<(), String> {
+    if task.name.trim().is_empty() {
+        return Err("请填写任务名称".into());
     }
     if let Some(game_exe) = &task.game_exe {
         if !game_exe.is_empty() && !Path::new(game_exe).is_file() {
@@ -133,11 +310,24 @@ fn save_task(task: ArchiveTask, state: State<'_, AppState>) -> Result<(), String
     }
 
     let mut data = state.data.lock().map_err(|_| "配置锁定失败".to_string())?;
+    if task.follow_global
+        && task
+            .preset_id
+            .as_ref()
+            .is_some_and(|id| !data.archive_presets.iter().any(|preset| &preset.id == id))
+    {
+        return Err("找不到所选预设".into());
+    }
+    let effective = task.clone().with_defaults(&data);
+    validate_archive_limits(effective.interval_value, effective.retention_count)?;
+    archive_paths(&effective.source_dir, &effective.archive_dir)?;
     if let Some(existing) = data
         .tasks
         .iter_mut()
         .find(|existing| existing.id == task.id)
     {
+        task.last_archive = existing.last_archive;
+        task.last_error.clone_from(&existing.last_error);
         *existing = task;
     } else {
         data.tasks.push(task);
@@ -163,7 +353,6 @@ fn set_task_enabled(id: String, enabled: bool, state: State<'_, AppState>) -> Re
 fn delete_task(id: String, state: State<'_, AppState>) -> Result<(), String> {
     let mut data = state.data.lock().map_err(|_| "配置锁定失败".to_string())?;
     data.tasks.retain(|task| task.id != id);
-    data.history.retain(|record| record.task_id != id);
     drop(data);
     state.save()
 }
@@ -171,6 +360,42 @@ fn delete_task(id: String, state: State<'_, AppState>) -> Result<(), String> {
 #[tauri::command]
 fn archive_now(id: String, app: AppHandle) -> Result<ArchiveRecord, String> {
     perform_archive(&app, &id)
+}
+
+#[tauri::command]
+fn delete_archive_record(id: String, state: State<'_, AppState>) -> Result<(), String> {
+    let mut data = state.data.lock().map_err(|_| "配置锁定失败".to_string())?;
+    data.history.retain(|record| record.id != id);
+    drop(data);
+    state.save()
+}
+
+#[tauri::command]
+fn open_archive(id: String, app: AppHandle, state: State<'_, AppState>) -> Result<(), String> {
+    let path = {
+        let data = state.data.lock().map_err(|_| "配置锁定失败".to_string())?;
+        data.history
+            .iter()
+            .find(|record| record.id == id)
+            .map(|record| PathBuf::from(&record.path))
+            .ok_or("找不到这条归档记录")?
+    };
+    if !path.is_file() {
+        return Err(format!(
+            "归档文件已移走、删除或暂时无法访问：{}",
+            path.display()
+        ));
+    }
+    // Windows shell associations expect a regular DOS or UNC path.
+    let path = path.to_string_lossy();
+    let shell_path = if let Some(unc) = path.strip_prefix(r"\\?\UNC\") {
+        format!(r"\\{unc}")
+    } else {
+        path.strip_prefix(r"\\?\").unwrap_or(&path).to_string()
+    };
+    app.opener()
+        .open_path(shell_path, None::<&str>)
+        .map_err(|e| format!("无法打开归档文件：{e}"))
 }
 
 #[tauri::command]
@@ -213,11 +438,12 @@ fn perform_archive(app: &AppHandle, task_id: &str) -> Result<ArchiveRecord, Stri
             .iter()
             .find(|task| task.id == task_id)
             .cloned()
+            .map(|task| task.with_defaults(&data))
             .ok_or_else(|| "找不到该任务".to_string())
     };
 
     let result = task.and_then(|task| write_archive(&task).map(|record| (task, record)));
-    if let Ok((task, record)) = &result {
+    if let Ok((task, (record, cleanup_error))) = &result {
         if let Ok(mut data) = state.data.lock() {
             if let Some(saved_task) = data
                 .tasks
@@ -225,10 +451,9 @@ fn perform_archive(app: &AppHandle, task_id: &str) -> Result<ArchiveRecord, Stri
                 .find(|saved_task| saved_task.id == task.id)
             {
                 saved_task.last_archive = Some(record.created_at);
-                saved_task.last_error = None;
+                saved_task.last_error = cleanup_error.clone();
             }
             data.history.insert(0, record.clone());
-            data.history.truncate(100);
         }
     } else if let Ok(mut data) = state.data.lock() {
         if let Some(saved_task) = data
@@ -249,26 +474,102 @@ fn perform_archive(app: &AppHandle, task_id: &str) -> Result<ArchiveRecord, Stri
         busy.remove(task_id);
     }
     let _ = state.save();
-    result.map(|(_, record)| record)
+    result.map(|(_, (record, _))| record)
 }
 
-fn write_archive(task: &ArchiveTask) -> Result<ArchiveRecord, String> {
-    let source = fs::canonicalize(&task.source_dir).map_err(|e| format!("源目录无效：{e}"))?;
-    let target = PathBuf::from(&task.archive_dir);
-    fs::create_dir_all(&target).map_err(|e| format!("无法创建归档目录：{e}"))?;
+fn task_folder_name(name: &str) -> String {
+    let filtered: String = name
+        .trim()
+        .chars()
+        .take(80)
+        .map(|c| {
+            if c.is_control() || r#"<>:"/\|?*"#.contains(c) {
+                '_'
+            } else {
+                c
+            }
+        })
+        .collect();
+    let name = filtered.trim_end_matches([' ', '.']);
+    let stem = name
+        .split('.')
+        .next()
+        .unwrap_or_default()
+        .trim_end()
+        .to_ascii_uppercase();
+    let reserved = matches!(
+        stem.as_str(),
+        "CON" | "PRN" | "AUX" | "NUL" | "CONIN$" | "CONOUT$"
+    ) || ["COM", "LPT"].iter().any(|prefix| {
+        stem.strip_prefix(prefix).is_some_and(|suffix| {
+            matches!(
+                suffix,
+                "1" | "2" | "3" | "4" | "5" | "6" | "7" | "8" | "9" | "¹" | "²" | "³"
+            )
+        })
+    });
+    if name.is_empty() {
+        "归档任务".into()
+    } else if reserved {
+        format!("_{name}")
+    } else {
+        name.into()
+    }
+}
+
+fn task_archive_dir(target: &Path, task: &ArchiveTask) -> std::io::Result<PathBuf> {
+    let name = task_folder_name(&task.name);
+    for number in 1_u64.. {
+        let folder = if number == 1 {
+            target.join(&name)
+        } else {
+            target.join(format!("{name} ({number})"))
+        };
+        let owner = folder.join(".savebackup-task");
+        match fs::create_dir(&folder) {
+            Ok(()) => {
+                fs::write(owner, &task.id)?;
+                return Ok(folder);
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
+                if fs::symlink_metadata(&folder)?.is_dir()
+                    && fs::canonicalize(&folder)? == folder
+                    && fs::read_to_string(owner).is_ok_and(|id| id == task.id)
+                {
+                    return Ok(folder);
+                }
+            }
+            Err(error) => return Err(error),
+        }
+    }
+    unreachable!()
+}
+
+fn archive_paths(source: &str, target: &str) -> Result<(PathBuf, PathBuf), String> {
+    if target.trim().is_empty() {
+        return Err("请先设置归档目录".into());
+    }
+    let source = fs::canonicalize(source).map_err(|e| format!("源目录无效：{e}"))?;
+    if !source.is_dir() {
+        return Err("源路径必须是一个目录".into());
+    }
+    fs::create_dir_all(target).map_err(|e| format!("无法创建归档目录：{e}"))?;
     let target = fs::canonicalize(target).map_err(|e| format!("归档目录无效：{e}"))?;
     if target.starts_with(&source) {
         return Err("归档目录不能位于源目录内部".into());
     }
-    let task_dir = target.join(&task.id);
-    fs::create_dir_all(&task_dir).map_err(|e| format!("无法创建任务归档目录：{e}"))?;
+    Ok((source, target))
+}
+
+fn write_archive(task: &ArchiveTask) -> Result<(ArchiveRecord, Option<String>), String> {
+    let (source, target) = archive_paths(&task.source_dir, &task.archive_dir)?;
+    let task_dir =
+        task_archive_dir(&target, task).map_err(|e| format!("无法创建任务归档目录：{e}"))?;
     let timestamp = Local::now().format("%Y%m%d-%H%M%S-%3f").to_string();
     let filename = format!("{timestamp}.zip");
     let destination = task_dir.join(filename);
     let temp = NamedTempFile::new_in(&task_dir).map_err(|e| format!("无法创建临时归档：{e}"))?;
     let mut zip = ZipWriter::new(temp);
-    let options = SimpleFileOptions::default().compression_method(CompressionMethod::Deflated);
-
     for entry in WalkDir::new(&source).min_depth(1).follow_links(false) {
         let entry = entry.map_err(|e| format!("读取源目录失败：{e}"))?;
         if entry.file_type().is_symlink() {
@@ -279,6 +580,30 @@ fn write_archive(task: &ArchiveTask) -> Result<ArchiveRecord, String> {
             .strip_prefix(&source)
             .map_err(|e| e.to_string())?;
         let name = relative.to_string_lossy().replace('\\', "/");
+        let metadata = entry
+            .metadata()
+            .map_err(|e| format!("读取文件属性失败：{e}"))?;
+        let modified = metadata
+            .modified()
+            .map_err(|e| format!("读取修改时间失败：{e}"))?;
+        let modified: DateTime<Local> = modified.into();
+        let zip_time = match modified.year() {
+            ..=1979 => zip::DateTime::from_date_and_time(1980, 1, 1, 0, 0, 0),
+            2108.. => zip::DateTime::from_date_and_time(2107, 12, 31, 23, 59, 58),
+            year => zip::DateTime::from_date_and_time(
+                year as u16,
+                modified.month() as u8,
+                modified.day() as u8,
+                modified.hour() as u8,
+                modified.minute() as u8,
+                modified.second() as u8,
+            ),
+        }
+        .map_err(|e| format!("转换 ZIP 修改时间失败：{e}"))?;
+        let options = SimpleFileOptions::default()
+            .compression_method(CompressionMethod::Deflated)
+            .large_file(metadata.len() >= u32::MAX as u64)
+            .last_modified_time(zip_time);
         if entry.file_type().is_dir() {
             zip.add_directory(format!("{name}/"), options)
                 .map_err(|e| format!("写入 ZIP 失败：{e}"))?;
@@ -293,21 +618,32 @@ fn write_archive(task: &ArchiveTask) -> Result<ArchiveRecord, String> {
 
     let temp = zip.finish().map_err(|e| format!("完成 ZIP 失败：{e}"))?;
     validate_archive(temp.path())?;
+    let size_bytes = temp.as_file().metadata().map_err(|e| e.to_string())?.len();
+    if task.retention_bytes() > 0 && size_bytes > task.retention_bytes() {
+        return Err(format!(
+            "单份归档已超过 {} MiB 的容量上限",
+            task.retention_size_mib
+        ));
+    }
     let temp = temp
-        .persist(&destination)
+        .persist_noclobber(&destination)
         .map_err(|e| format!("保存 ZIP 失败：{}", e.error))?;
-    let size_bytes = temp.metadata().map_err(|e| e.to_string())?.len();
     drop(temp);
-    prune_archives(&task_dir, task.retention_count);
+    let cleanup_error = prune_archives(&task_dir, &destination, task)
+        .err()
+        .map(|e| format!("归档已保存，但清理旧归档失败：{e}"));
 
-    Ok(ArchiveRecord {
-        id: Uuid::new_v4().to_string(),
-        task_id: task.id.clone(),
-        task_name: task.name.clone(),
-        path: destination.to_string_lossy().into_owned(),
-        created_at: Utc::now(),
-        size_bytes,
-    })
+    Ok((
+        ArchiveRecord {
+            id: Uuid::new_v4().to_string(),
+            task_id: task.id.clone(),
+            task_name: task.name.clone(),
+            path: destination.to_string_lossy().into_owned(),
+            created_at: Utc::now(),
+            size_bytes,
+        },
+        cleanup_error,
+    ))
 }
 
 fn validate_archive(path: &Path) -> Result<(), String> {
@@ -329,29 +665,46 @@ fn validate_archive(path: &Path) -> Result<(), String> {
     Ok(())
 }
 
-fn prune_archives(directory: &Path, retention_count: u32) {
-    let mut archives: Vec<_> = fs::read_dir(directory)
-        .into_iter()
-        .flatten()
-        .flatten()
-        .filter(|entry| {
-            entry
-                .path()
-                .extension()
-                .is_some_and(|extension| extension == "zip")
-        })
-        .collect();
-    archives.sort_by_key(|entry| entry.file_name());
-    let remove_count = archives.len().saturating_sub(retention_count as usize);
-    for entry in archives.into_iter().take(remove_count) {
-        let _ = fs::remove_file(entry.path());
+fn prune_archives(directory: &Path, newest: &Path, task: &ArchiveTask) -> std::io::Result<()> {
+    let mut archives = Vec::new();
+    let mut total = 0_u64;
+    for entry in fs::read_dir(directory)? {
+        let entry = entry?;
+        let name = entry.file_name();
+        let managed = name
+            .to_str()
+            .and_then(|s| s.strip_suffix(".zip"))
+            .is_some_and(|s| {
+                chrono::NaiveDateTime::parse_from_str(s, "%Y%m%d-%H%M%S-%3f").is_ok()
+                    || chrono::NaiveDateTime::parse_from_str(s, "%Y%m%d-%H%M%S").is_ok()
+            });
+        if managed && entry.file_type()?.is_file() {
+            let size = entry.metadata()?.len();
+            total += size;
+            archives.push((name, entry.path(), size));
+        }
     }
+    archives.sort_unstable_by(|left, right| left.0.cmp(&right.0));
+    let mut count = archives.len();
+    for (_, path, size) in archives {
+        if count <= task.retention_count as usize
+            && (task.retention_bytes() == 0 || total <= task.retention_bytes())
+        {
+            break;
+        }
+        if path != newest {
+            fs::remove_file(path)?;
+            count -= 1;
+            total -= size;
+        }
+    }
+    Ok(())
 }
 
 fn scheduler(app: AppHandle) {
     thread::spawn(move || {
         let mut system = System::new();
-        let mut next_runs: HashMap<String, Instant> = HashMap::new();
+        let mut last_runs: HashMap<String, Instant> = HashMap::new();
         let mut was_running: HashMap<String, bool> = HashMap::new();
         loop {
             let tasks = {
@@ -359,13 +712,24 @@ fn scheduler(app: AppHandle) {
                 state
                     .data
                     .lock()
-                    .map(|data| data.tasks.clone())
+                    .map(|data| {
+                        data.tasks
+                            .iter()
+                            .cloned()
+                            .map(|task| task.with_defaults(&data))
+                            .collect::<Vec<_>>()
+                    })
                     .unwrap_or_default()
             };
-            system.refresh_processes(ProcessesToUpdate::All, true);
+            if tasks
+                .iter()
+                .any(|task| task.enabled && task.game_exe.is_some())
+            {
+                system.refresh_processes(ProcessesToUpdate::All, true);
+            }
             for task in tasks {
                 if !task.enabled {
-                    next_runs.remove(&task.id);
+                    last_runs.remove(&task.id);
                     was_running.remove(&task.id);
                     continue;
                 }
@@ -376,9 +740,9 @@ fn scheduler(app: AppHandle) {
                 let previously_running = was_running
                     .insert(task.id.clone(), game_running)
                     .unwrap_or(false);
-                let due = next_runs
+                let due = last_runs
                     .get(&task.id)
-                    .is_none_or(|instant| Instant::now() >= *instant);
+                    .is_none_or(|instant| instant.elapsed() >= task.interval());
                 let should_archive = if task.game_exe.is_some() {
                     (game_running && (!previously_running || due))
                         || (!game_running && previously_running)
@@ -387,13 +751,10 @@ fn scheduler(app: AppHandle) {
                 };
                 if should_archive {
                     let _ = perform_archive(&app, &task.id);
-                    next_runs.insert(
-                        task.id.clone(),
-                        Instant::now() + Duration::from_secs(task.interval_minutes as u64 * 60),
-                    );
+                    last_runs.insert(task.id.clone(), Instant::now());
                 }
             }
-            thread::sleep(Duration::from_secs(3));
+            thread::sleep(Duration::from_secs(1));
         }
     });
 }
@@ -488,12 +849,156 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             get_state,
+            set_theme,
+            set_archive_defaults,
             save_task,
             set_task_enabled,
             delete_task,
             archive_now,
+            open_archive,
+            delete_archive_record,
             set_autostart
         ])
         .run(tauri::generate_context!())
         .expect("error while running game archive");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn legacy_interval_is_loaded_in_minutes() {
+        let task: ArchiveTask = serde_json::from_value(serde_json::json!({
+            "id": "legacy", "name": "Legacy", "sourceDir": "", "archiveDir": "",
+            "intervalMinutes": 15, "retentionCount": 30, "enabled": false
+        }))
+        .unwrap();
+        assert_eq!(task.interval(), Duration::from_secs(900));
+        assert_eq!(task.retention_bytes(), 0);
+    }
+
+    #[test]
+    fn task_uses_its_selected_preset_and_tracks_later_edits() {
+        let defaults = ArchiveDefaults {
+            archive_dir: "D:\\default".into(),
+            interval_value: 15,
+            interval_unit: IntervalUnit::Minutes,
+            retention_count: 20,
+            retention_size_mib: 1024,
+        };
+        let mut selected = ArchiveDefaults {
+            archive_dir: "E:\\selected".into(),
+            interval_value: 3,
+            interval_unit: IntervalUnit::Hours,
+            retention_count: 8,
+            retention_size_mib: 4096,
+        };
+        let mut data = AppData {
+            archive_defaults: defaults,
+            archive_presets: vec![ArchivePreset {
+                id: "preset-a".into(),
+                name: "Large games".into(),
+                defaults: selected.clone(),
+            }],
+            ..AppData::default()
+        };
+        let task = ArchiveTask {
+            id: "task-a".into(),
+            name: "Example".into(),
+            source_dir: String::new(),
+            archive_dir: String::new(),
+            follow_global: true,
+            preset_id: Some("preset-a".into()),
+            interval_value: 1,
+            interval_unit: IntervalUnit::Seconds,
+            retention_count: 1,
+            retention_size_mib: 1,
+            game_exe: None,
+            enabled: false,
+            last_archive: None,
+            last_error: None,
+        };
+        let effective = task.clone().with_defaults(&data);
+        assert_eq!(effective.archive_dir, "E:\\selected");
+        assert_eq!(effective.interval(), Duration::from_secs(10_800));
+        assert_eq!(effective.retention_count, 8);
+        assert_eq!(effective.retention_bytes(), 4096 * 1024 * 1024);
+
+        selected.interval_value = 4;
+        data.archive_presets[0].defaults = selected;
+        assert_eq!(
+            task.with_defaults(&data).interval(),
+            Duration::from_secs(14_400)
+        );
+    }
+
+    #[test]
+    fn archive_keeps_source_time_and_applies_both_retention_limits() {
+        let fixture = tempfile::tempdir().unwrap();
+        let source = fixture.path().join("source");
+        let target = fixture.path().join("target");
+        let task_dir = target.join("Test");
+        fs::create_dir(&source).unwrap();
+        fs::create_dir_all(&task_dir).unwrap();
+        fs::write(task_dir.join(".savebackup-task"), "test").unwrap();
+        let file = File::create(source.join("save.dat")).unwrap();
+        let modified = DateTime::parse_from_rfc3339("2024-05-06T12:34:56Z").unwrap();
+        file.set_modified(modified.into()).unwrap();
+        drop(file);
+
+        let count_victim = task_dir.join("20240101-000000.zip");
+        let size_victim = task_dir.join("20240102-000000-000.zip");
+        fs::write(&count_victim, b"old").unwrap();
+        File::create(&size_victim)
+            .unwrap()
+            .set_len(1024 * 1024)
+            .unwrap();
+        let unrelated = task_dir.join("manual.zip");
+        fs::write(&unrelated, b"manual").unwrap();
+        let task = ArchiveTask {
+            id: "test".into(),
+            name: "Test".into(),
+            source_dir: source.to_string_lossy().into_owned(),
+            archive_dir: target.to_string_lossy().into_owned(),
+            follow_global: false,
+            preset_id: None,
+            interval_value: 1,
+            interval_unit: IntervalUnit::Seconds,
+            retention_count: 2,
+            retention_size_mib: 1,
+            game_exe: None,
+            enabled: false,
+            last_archive: None,
+            last_error: None,
+        };
+        let (record, cleanup_error) = write_archive(&task).unwrap();
+        assert!(cleanup_error.is_none());
+        assert!(!count_victim.exists());
+        assert!(!size_victim.exists());
+        assert!(unrelated.exists());
+
+        let mut zip = ZipArchive::new(File::open(record.path).unwrap()).unwrap();
+        let entry = zip.by_name("save.dat").unwrap();
+        let recorded = entry.last_modified().unwrap();
+        let local = modified.with_timezone(&Local);
+        assert_eq!(
+            (
+                recorded.year(),
+                recorded.month(),
+                recorded.day(),
+                recorded.hour(),
+                recorded.minute(),
+                recorded.second()
+            ),
+            (
+                local.year() as u16,
+                local.month() as u8,
+                local.day() as u8,
+                local.hour() as u8,
+                local.minute() as u8,
+                local.second() as u8
+            )
+        );
+    }
 }
