@@ -12,15 +12,15 @@ use chrono::{DateTime, Local, Utc};
 use serde::{Deserialize, Serialize};
 use sysinfo::{ProcessesToUpdate, System};
 use tauri::{
+    AppHandle, Manager, State, WindowEvent,
     menu::{Menu, MenuItem},
     tray::{MouseButton, TrayIconBuilder, TrayIconEvent},
-    AppHandle, Manager, State, WindowEvent,
 };
-use tempfile::NamedTempFile;
 use tauri_plugin_autostart::ManagerExt as AutostartManagerExt;
+use tempfile::NamedTempFile;
 use uuid::Uuid;
 use walkdir::WalkDir;
-use zip::{write::SimpleFileOptions, CompressionMethod, ZipArchive, ZipWriter};
+use zip::{CompressionMethod, ZipArchive, ZipWriter, write::SimpleFileOptions};
 
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -70,8 +70,10 @@ impl AppState {
         let parent = self.file.parent().ok_or("配置目录无效")?;
         fs::create_dir_all(parent).map_err(|e| format!("无法创建配置目录：{e}"))?;
         let mut temp = NamedTempFile::new_in(parent).map_err(|e| format!("无法写入配置：{e}"))?;
-        temp.write_all(&bytes).map_err(|e| format!("无法写入配置：{e}"))?;
-        temp.persist(&self.file).map_err(|e| format!("无法保存配置：{}", e.error))?;
+        temp.write_all(&bytes)
+            .map_err(|e| format!("无法写入配置：{e}"))?;
+        temp.persist(&self.file)
+            .map_err(|e| format!("无法保存配置：{}", e.error))?;
         Ok(())
     }
 }
@@ -96,7 +98,11 @@ fn show_main_window(app: &AppHandle) {
 fn get_state(app: AppHandle, state: State<'_, AppState>) -> Result<ViewState, String> {
     let data = state.data.lock().map_err(|_| "配置锁定失败".to_string())?;
     let autostart = app.autolaunch().is_enabled().unwrap_or(false);
-    Ok(ViewState { tasks: data.tasks.clone(), history: data.history.clone(), autostart })
+    Ok(ViewState {
+        tasks: data.tasks.clone(),
+        history: data.history.clone(),
+        autostart,
+    })
 }
 
 #[tauri::command]
@@ -127,7 +133,11 @@ fn save_task(task: ArchiveTask, state: State<'_, AppState>) -> Result<(), String
     }
 
     let mut data = state.data.lock().map_err(|_| "配置锁定失败".to_string())?;
-    if let Some(existing) = data.tasks.iter_mut().find(|existing| existing.id == task.id) {
+    if let Some(existing) = data
+        .tasks
+        .iter_mut()
+        .find(|existing| existing.id == task.id)
+    {
         *existing = task;
     } else {
         data.tasks.push(task);
@@ -139,7 +149,11 @@ fn save_task(task: ArchiveTask, state: State<'_, AppState>) -> Result<(), String
 #[tauri::command]
 fn set_task_enabled(id: String, enabled: bool, state: State<'_, AppState>) -> Result<(), String> {
     let mut data = state.data.lock().map_err(|_| "配置锁定失败".to_string())?;
-    let task = data.tasks.iter_mut().find(|task| task.id == id).ok_or("找不到该任务")?;
+    let task = data
+        .tasks
+        .iter_mut()
+        .find(|task| task.id == id)
+        .ok_or("找不到该任务")?;
     task.enabled = enabled;
     drop(data);
     state.save()
@@ -162,23 +176,32 @@ fn archive_now(id: String, app: AppHandle) -> Result<ArchiveRecord, String> {
 #[tauri::command]
 fn set_autostart(enabled: bool, app: AppHandle) -> Result<(), String> {
     if enabled {
-        app.autolaunch().enable().map_err(|e| format!("无法启用开机自启：{e}"))
+        app.autolaunch()
+            .enable()
+            .map_err(|e| format!("无法启用开机自启：{e}"))
     } else {
-        app.autolaunch().disable().map_err(|e| format!("无法关闭开机自启：{e}"))
+        app.autolaunch()
+            .disable()
+            .map_err(|e| format!("无法关闭开机自启：{e}"))
     }
 }
 
 fn process_matches(system: &System, exe_path: &str) -> bool {
     let expected = Path::new(exe_path).to_string_lossy().to_lowercase();
     system.processes().values().any(|process| {
-        process.exe().is_some_and(|path| path.to_string_lossy().to_lowercase() == expected)
+        process
+            .exe()
+            .is_some_and(|path| path.to_string_lossy().to_lowercase() == expected)
     })
 }
 
 fn perform_archive(app: &AppHandle, task_id: &str) -> Result<ArchiveRecord, String> {
     let state = app.state::<AppState>();
     {
-        let mut busy = state.busy.lock().map_err(|_| "归档状态锁定失败".to_string())?;
+        let mut busy = state
+            .busy
+            .lock()
+            .map_err(|_| "归档状态锁定失败".to_string())?;
         if !busy.insert(task_id.to_string()) {
             return Err("该任务正在归档".into());
         }
@@ -186,13 +209,21 @@ fn perform_archive(app: &AppHandle, task_id: &str) -> Result<ArchiveRecord, Stri
 
     let task = {
         let data = state.data.lock().map_err(|_| "配置锁定失败".to_string())?;
-        data.tasks.iter().find(|task| task.id == task_id).cloned().ok_or_else(|| "找不到该任务".to_string())
+        data.tasks
+            .iter()
+            .find(|task| task.id == task_id)
+            .cloned()
+            .ok_or_else(|| "找不到该任务".to_string())
     };
 
     let result = task.and_then(|task| write_archive(&task).map(|record| (task, record)));
     if let Ok((task, record)) = &result {
         if let Ok(mut data) = state.data.lock() {
-            if let Some(saved_task) = data.tasks.iter_mut().find(|saved_task| saved_task.id == task.id) {
+            if let Some(saved_task) = data
+                .tasks
+                .iter_mut()
+                .find(|saved_task| saved_task.id == task.id)
+            {
                 saved_task.last_archive = Some(record.created_at);
                 saved_task.last_error = None;
             }
@@ -200,8 +231,18 @@ fn perform_archive(app: &AppHandle, task_id: &str) -> Result<ArchiveRecord, Stri
             data.history.truncate(100);
         }
     } else if let Ok(mut data) = state.data.lock() {
-        if let Some(saved_task) = data.tasks.iter_mut().find(|saved_task| saved_task.id == task_id) {
-            saved_task.last_error = Some(result.as_ref().err().cloned().unwrap_or_else(|| "归档失败".into()));
+        if let Some(saved_task) = data
+            .tasks
+            .iter_mut()
+            .find(|saved_task| saved_task.id == task_id)
+        {
+            saved_task.last_error = Some(
+                result
+                    .as_ref()
+                    .err()
+                    .cloned()
+                    .unwrap_or_else(|| "归档失败".into()),
+            );
         }
     }
     if let Ok(mut busy) = state.busy.lock() {
@@ -233,20 +274,28 @@ fn write_archive(task: &ArchiveTask) -> Result<ArchiveRecord, String> {
         if entry.file_type().is_symlink() {
             continue;
         }
-        let relative = entry.path().strip_prefix(&source).map_err(|e| e.to_string())?;
+        let relative = entry
+            .path()
+            .strip_prefix(&source)
+            .map_err(|e| e.to_string())?;
         let name = relative.to_string_lossy().replace('\\', "/");
         if entry.file_type().is_dir() {
-            zip.add_directory(format!("{name}/"), options).map_err(|e| format!("写入 ZIP 失败：{e}"))?;
+            zip.add_directory(format!("{name}/"), options)
+                .map_err(|e| format!("写入 ZIP 失败：{e}"))?;
         } else if entry.file_type().is_file() {
-            zip.start_file(name, options).map_err(|e| format!("写入 ZIP 失败：{e}"))?;
-            let mut file = File::open(entry.path()).map_err(|e| format!("无法读取文件 {}：{e}", entry.path().display()))?;
+            zip.start_file(name, options)
+                .map_err(|e| format!("写入 ZIP 失败：{e}"))?;
+            let mut file = File::open(entry.path())
+                .map_err(|e| format!("无法读取文件 {}：{e}", entry.path().display()))?;
             std::io::copy(&mut file, &mut zip).map_err(|e| format!("归档文件失败：{e}"))?;
         }
     }
 
     let temp = zip.finish().map_err(|e| format!("完成 ZIP 失败：{e}"))?;
     validate_archive(temp.path())?;
-    let temp = temp.persist(&destination).map_err(|e| format!("保存 ZIP 失败：{}", e.error))?;
+    let temp = temp
+        .persist(&destination)
+        .map_err(|e| format!("保存 ZIP 失败：{}", e.error))?;
     let size_bytes = temp.metadata().map_err(|e| e.to_string())?.len();
     drop(temp);
     prune_archives(&task_dir, task.retention_count);
@@ -266,9 +315,15 @@ fn validate_archive(path: &Path) -> Result<(), String> {
     let mut archive = ZipArchive::new(file).map_err(|e| format!("ZIP 校验失败：{e}"))?;
     let mut buffer = [0_u8; 64 * 1024];
     for index in 0..archive.len() {
-        let mut entry = archive.by_index(index).map_err(|e| format!("ZIP 校验失败：{e}"))?;
+        let mut entry = archive
+            .by_index(index)
+            .map_err(|e| format!("ZIP 校验失败：{e}"))?;
         if !entry.is_dir() {
-            while entry.read(&mut buffer).map_err(|e| format!("ZIP 数据校验失败：{e}"))? != 0 {}
+            while entry
+                .read(&mut buffer)
+                .map_err(|e| format!("ZIP 数据校验失败：{e}"))?
+                != 0
+            {}
         }
     }
     Ok(())
@@ -279,7 +334,12 @@ fn prune_archives(directory: &Path, retention_count: u32) {
         .into_iter()
         .flatten()
         .flatten()
-        .filter(|entry| entry.path().extension().is_some_and(|extension| extension == "zip"))
+        .filter(|entry| {
+            entry
+                .path()
+                .extension()
+                .is_some_and(|extension| extension == "zip")
+        })
         .collect();
     archives.sort_by_key(|entry| entry.file_name());
     let remove_count = archives.len().saturating_sub(retention_count as usize);
@@ -296,7 +356,11 @@ fn scheduler(app: AppHandle) {
         loop {
             let tasks = {
                 let state = app.state::<AppState>();
-                state.data.lock().map(|data| data.tasks.clone()).unwrap_or_default()
+                state
+                    .data
+                    .lock()
+                    .map(|data| data.tasks.clone())
+                    .unwrap_or_default()
             };
             system.refresh_processes(ProcessesToUpdate::All, true);
             for task in tasks {
@@ -305,17 +369,28 @@ fn scheduler(app: AppHandle) {
                     was_running.remove(&task.id);
                     continue;
                 }
-                let game_running = task.game_exe.as_deref().is_none_or(|path| process_matches(&system, path));
-                let previously_running = was_running.insert(task.id.clone(), game_running).unwrap_or(false);
-                let due = next_runs.get(&task.id).is_none_or(|instant| Instant::now() >= *instant);
+                let game_running = task
+                    .game_exe
+                    .as_deref()
+                    .is_none_or(|path| process_matches(&system, path));
+                let previously_running = was_running
+                    .insert(task.id.clone(), game_running)
+                    .unwrap_or(false);
+                let due = next_runs
+                    .get(&task.id)
+                    .is_none_or(|instant| Instant::now() >= *instant);
                 let should_archive = if task.game_exe.is_some() {
-                    (game_running && (!previously_running || due)) || (!game_running && previously_running)
+                    (game_running && (!previously_running || due))
+                        || (!game_running && previously_running)
                 } else {
                     due
                 };
                 if should_archive {
                     let _ = perform_archive(&app, &task.id);
-                    next_runs.insert(task.id.clone(), Instant::now() + Duration::from_secs(task.interval_minutes as u64 * 60));
+                    next_runs.insert(
+                        task.id.clone(),
+                        Instant::now() + Duration::from_secs(task.interval_minutes as u64 * 60),
+                    );
                 }
             }
             thread::sleep(Duration::from_secs(3));
@@ -328,8 +403,14 @@ pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
-        .plugin(tauri_plugin_autostart::Builder::new().args(["--hidden"]).build())
-        .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| show_main_window(app)))
+        .plugin(
+            tauri_plugin_autostart::Builder::new()
+                .args(["--hidden"])
+                .build(),
+        )
+        .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
+            show_main_window(app)
+        }))
         .setup(|app| {
             let config_dir = app.path().app_config_dir()?;
             fs::create_dir_all(&config_dir)?;
@@ -339,7 +420,11 @@ pub fn run() {
             } else {
                 AppData::default()
             };
-            app.manage(AppState { file, data: Mutex::new(data), busy: Mutex::new(HashSet::new()) });
+            app.manage(AppState {
+                file,
+                data: Mutex::new(data),
+                busy: Mutex::new(HashSet::new()),
+            });
 
             let show = MenuItem::with_id(app, "show", "打开主界面", true, None::<&str>)?;
             let pause = MenuItem::with_id(app, "pause", "暂停全部任务", true, None::<&str>)?;
@@ -354,13 +439,17 @@ pub fn run() {
                     "show" => show_main_window(app),
                     "pause" => {
                         if let Ok(mut data) = app.state::<AppState>().data.lock() {
-                            for task in &mut data.tasks { task.enabled = false; }
+                            for task in &mut data.tasks {
+                                task.enabled = false;
+                            }
                         }
                         let _ = app.state::<AppState>().save();
                     }
                     "resume" => {
                         if let Ok(mut data) = app.state::<AppState>().data.lock() {
-                            for task in &mut data.tasks { task.enabled = true; }
+                            for task in &mut data.tasks {
+                                task.enabled = true;
+                            }
                         }
                         let _ = app.state::<AppState>().save();
                     }
@@ -368,7 +457,11 @@ pub fn run() {
                     _ => {}
                 })
                 .on_tray_icon_event(|tray, event| {
-                    if let TrayIconEvent::DoubleClick { button: MouseButton::Left, .. } = event {
+                    if let TrayIconEvent::DoubleClick {
+                        button: MouseButton::Left,
+                        ..
+                    } = event
+                    {
                         show_main_window(tray.app_handle());
                     }
                 })
@@ -389,7 +482,14 @@ pub fn run() {
             scheduler(app.handle().clone());
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![get_state, save_task, set_task_enabled, delete_task, archive_now, set_autostart])
+        .invoke_handler(tauri::generate_handler![
+            get_state,
+            save_task,
+            set_task_enabled,
+            delete_task,
+            archive_now,
+            set_autostart
+        ])
         .run(tauri::generate_context!())
         .expect("error while running game archive");
 }
