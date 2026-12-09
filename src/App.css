@@ -522,6 +522,44 @@ button {
 .status-pill.paused i {
   background: #b6b9c3;
 }
+.status-pill.monitor-paused {
+  color: #858998;
+  background: #f0f1f5;
+}
+.status-pill.monitor-paused i {
+  background: #aeb2bf;
+}
+.status-pill.monitor-waiting {
+  color: #9a741f;
+  background: #fff5d9;
+}
+.status-pill.monitor-waiting i {
+  background: #e8b63f;
+}
+.status-pill.monitor-active {
+  color: #367f5d;
+  background: #e5f7ed;
+}
+.status-pill.monitor-active i {
+  background: #43b879;
+}
+.task-kind {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 7px;
+  border: 1px solid #e8e9ef;
+  border-radius: 7px;
+  color: #85899a;
+  background: #f8f9fb;
+  font-size: 9px;
+  white-space: nowrap;
+}
+.task-kind.process-kind {
+  color: #7057bd;
+  border-color: #e6e0f7;
+  background: #f5f2ff;
+}
 .task-path {
   display: flex;
   align-items: center;
@@ -1358,6 +1396,28 @@ button {
 :root[data-theme="dark"] .status-pill.running {
   color: #91d7b0;
   background: #263b33;
+}
+:root[data-theme="dark"] .status-pill.monitor-paused {
+  color: #b1b4c2;
+  background: #292b39;
+}
+:root[data-theme="dark"] .status-pill.monitor-waiting {
+  color: #f0ce78;
+  background: #3b3425;
+}
+:root[data-theme="dark"] .status-pill.monitor-active {
+  color: #91d7b0;
+  background: #263b33;
+}
+:root[data-theme="dark"] .task-kind {
+  color: #b0b3c2;
+  background: #252734;
+  border-color: #393b4c;
+}
+:root[data-theme="dark"] .task-kind.process-kind {
+  color: #c3b7ff;
+  background: #302a48;
+  border-color: #453b64;
 }
 
 :root[data-theme="dark"] .status-pill.paused,

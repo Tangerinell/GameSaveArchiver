@@ -114,15 +114,20 @@ const sectionTitles = {
 
 function taskStatus(task: Task, gameRunning?: boolean) {
   if (!task.gameExe) {
-    return task.enabled ? "定时归档已启用" : "定时归档已暂停";
+    return {
+      label: task.enabled ? "定时归档已启用" : "定时归档已暂停",
+      tone: task.enabled ? "running" : "paused",
+    };
   }
-  if (gameRunning === undefined) return "正在检测游戏进程";
+  if (gameRunning === undefined) {
+    return { label: "正在检测游戏进程", tone: "monitor-paused" };
+  }
   if (!task.enabled) {
-    return gameRunning ? "游戏运行中 · 自动归档已暂停" : "自动监视已暂停";
+    return { label: "自动监视已暂停", tone: "monitor-paused" };
   }
   return gameRunning
-    ? "游戏运行中 · 自动归档已启用"
-    : "自动监视已启用 · 等待游戏启动";
+    ? { label: "自动监视已启用 · 游戏运行中", tone: "monitor-active" }
+    : { label: "自动监视已启用 · 等待游戏启动", tone: "monitor-waiting" };
 }
 
 function formatDate(value: string | null) {
@@ -765,10 +770,25 @@ function App() {
                         <div className="task-title-line">
                           <h3>{task.name}</h3>
                           <span
-                            className={`status-pill ${task.enabled ? "running" : "paused"}`}
+                            className={`status-pill ${taskStatus(task, data.gameRunning[task.id]).tone}`}
                           >
                             <i />
-                            {taskStatus(task, data.gameRunning[task.id])}
+                            {taskStatus(task, data.gameRunning[task.id]).label}
+                          </span>
+                          <span
+                            className={`task-kind ${task.gameExe ? "process-kind" : "timer-kind"}`}
+                          >
+                            {task.gameExe ? (
+                              <>
+                                <Gamepad2 size={11} />
+                                进程监视
+                              </>
+                            ) : (
+                              <>
+                                <Clock3 size={11} />
+                                定时任务
+                              </>
+                            )}
                           </span>
                         </div>
                         <div className="task-path">
@@ -796,12 +816,6 @@ function App() {
                               {data.archivePresets.find(
                                 (preset) => preset.id === task.presetId,
                               )?.name ?? "默认预设"}
-                            </span>
-                          )}
-                          {task.gameExe && (
-                            <span>
-                              <Gamepad2 size={13} />
-                              跟随游戏
                             </span>
                           )}
                           <span>上次归档 {formatDate(task.lastArchive)}</span>
