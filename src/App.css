@@ -1096,6 +1096,53 @@ button {
   font-weight: 650;
   font-variant-numeric: tabular-nums;
 }
+.about-rows {
+  display: grid;
+  gap: 9px;
+}
+.about-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 10px 12px;
+  border: 1px solid #eef0f6;
+  border-radius: 9px;
+  background: #fafbfd;
+  font-size: 12px;
+}
+:root[data-theme="dark"] .about-row {
+  background: #232532;
+  border-color: #303243;
+}
+.about-row > span {
+  color: #9295a4;
+}
+:root[data-theme="dark"] .about-row > span {
+  color: #9da1b4;
+}
+.about-row > strong {
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+.about-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  border: 0;
+  background: none;
+  padding: 0;
+  color: #7057e7;
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+}
+.about-link:hover {
+  text-decoration: underline;
+}
+:root[data-theme="dark"] .about-link {
+  color: #a795ff;
+}
 .inline-warning {
   padding: 10px 12px;
   margin: -4px 0 13px;

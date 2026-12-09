@@ -38,12 +38,17 @@ Windows requires the Microsoft Edge WebView2 Runtime.
 
     $baseName = "SaveBackupTimer_${version}_x64_portable"
     $existingPackages = Get-ChildItem -LiteralPath $outputDirectory -File -Filter "$baseName*.zip" -ErrorAction SilentlyContinue
-    $revisions = $existingPackages | ForEach-Object {
-        if ($_.BaseName -match "_r([0-9]+)$") { [int]$Matches[1] }
-        else { 1 }
+    if ($existingPackages) {
+        $revisions = $existingPackages | ForEach-Object {
+            if ($_.BaseName -match "_r([0-9]+)$") { [int]$Matches[1] }
+            else { 1 }
+        }
+        $revision = [Math]::Max(2, (($revisions | Measure-Object -Maximum).Maximum + 1))
+        $zipPath = Join-Path $outputDirectory "${baseName}_r$revision.zip"
     }
-    $revision = [Math]::Max(2, (($revisions | Measure-Object -Maximum).Maximum + 1))
-    $zipPath = Join-Path $outputDirectory "${baseName}_r$revision.zip"
+    else {
+        $zipPath = Join-Path $outputDirectory "$baseName.zip"
+    }
     Compress-Archive -Path @(
         (Join-Path $packageDirectory "SaveBackupTimer.exe"),
         (Join-Path $packageDirectory "README.txt")

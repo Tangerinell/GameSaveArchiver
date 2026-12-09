@@ -1,5 +1,7 @@
 # SaveBackup Timer
 
+**English** | [简体中文](README.zh-CN.md)
+
 SaveBackup Timer is a lightweight Windows desktop app for automatically backing up game save folders. It creates timestamped ZIP archives on a schedule or while a selected game process is running.
 
 ## Features
@@ -33,7 +35,7 @@ Keep the extracted folder in a stable location if startup at sign-in is enabled.
 
 When a monitored task has no archive folder configured, saving prompts you to choose one. The game process status is shown on its task card. **Archive now** always creates a manual backup, independently of automatic monitoring or the schedule.
 
-In **Settings**, create named archive presets and choose the startup, theme, and interface scale options. Tasks that follow a preset use its current values, so edits to that preset apply to those tasks.
+In **Settings**, create named archive presets and choose the startup, theme, and interface scale options. Tasks that follow a preset use its current values, so edits to that preset apply to those tasks. The bottom of **Settings** shows the app version and a link to the GitHub repository.
 
 ## Archive layout and retention
 
@@ -94,4 +96,4 @@ The package is written to `portable-release/`. Build output and Rust dependencie
 
 ## License
 
-No license file is currently included. All rights are reserved unless the copyright holder grants permission.
+This project is released into the public domain under [The Unlicense](LICENSE). You may use, modify, and distribute it for any purpose, without conditions or attribution.

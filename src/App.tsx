@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
+import { getVersion } from "@tauri-apps/api/app";
 import { open } from "@tauri-apps/plugin-dialog";
+import { openUrl } from "@tauri-apps/plugin-opener";
 import {
   ArrowLeft,
   Archive,
@@ -8,6 +10,7 @@ import {
   Check,
   Clock3,
   ChevronRight,
+  ExternalLink,
   Folder,
   FolderOpen,
   Gamepad2,
@@ -32,6 +35,7 @@ const intervalLabels: Record<IntervalUnit, string> = {
   minutes: "分钟",
   hours: "小时",
 };
+const repositoryUrl = "https://github.com/Tangerinell/SaveBackupTimer";
 
 type Task = {
   id: string;
@@ -242,6 +246,7 @@ function App() {
   const [settingsSaved, setSettingsSaved] = useState(false);
   const [presetId, setPresetId] = useState<string | null>(null);
   const [presetName, setPresetName] = useState("");
+  const [appVersion, setAppVersion] = useState("");
   const [taskError, setTaskError] = useState("");
   const [showArchiveDirectoryPrompt, setShowArchiveDirectoryPrompt] =
     useState(false);
@@ -317,6 +322,12 @@ function App() {
     const timer = window.setInterval(() => void refresh(), 3000);
     return () => window.clearInterval(timer);
   }, [refresh]);
+
+  useEffect(() => {
+    getVersion()
+      .then(setAppVersion)
+      .catch(() => setAppVersion(""));
+  }, []);
 
   const enabledCount = useMemo(
     () => data.tasks.filter((task) => task.enabled).length,
@@ -586,7 +597,7 @@ function App() {
           </button>
           <div className="version-line">
             <span className="online-dot" />
-            后台服务正常
+            {appVersion ? `v${appVersion} · 后台服务正常` : "后台服务正常"}
           </div>
         </div>
       </aside>
@@ -1190,6 +1201,31 @@ function App() {
                   </div>
                 </fieldset>
               </form>
+              <section className="settings-section settings-about">
+                <div className="settings-section-heading">
+                  <div>
+                    <h2>关于</h2>
+                    <p>版本信息与项目仓库</p>
+                  </div>
+                </div>
+                <div className="about-rows">
+                  <div className="about-row">
+                    <span>版本号</span>
+                    <strong>{appVersion ? `v${appVersion}` : "未知"}</strong>
+                  </div>
+                  <div className="about-row">
+                    <span>GitHub 仓库</span>
+                    <button
+                      type="button"
+                      className="about-link"
+                      onClick={() => void openUrl(repositoryUrl)}
+                    >
+                      Tangerinell/SaveBackupTimer
+                      <ExternalLink size={13} />
+                    </button>
+                  </div>
+                </div>
+              </section>
             </div>
           )}
 
