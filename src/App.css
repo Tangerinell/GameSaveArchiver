@@ -1999,7 +1999,6 @@ button {
       border-color 180ms ease,
       box-shadow 180ms ease;
   }
-  .settings-section,
   .summary-card,
   .history-task-card,
   .limit-alert {
@@ -2009,12 +2008,10 @@ button {
       background-color 180ms ease,
       border-color 180ms ease;
   }
-  .settings-section:hover,
   .summary-card:hover {
     transform: translateY(-2px);
     box-shadow: 0 12px 28px #29204410;
   }
-  .settings-section:active,
   .summary-card:active {
     transform: translateY(0) scale(0.998);
   }
