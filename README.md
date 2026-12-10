@@ -45,7 +45,7 @@ In **Settings**, create named archive presets and choose the language, startup, 
 
 On first launch the archive folder defaults to the `archived` folder beside `GameSaveArchiver.exe`, so no folder has to be picked before the first task. Change it in **Settings** or per task.
 
-Each task writes archives to a folder named after the task inside its selected archive directory. If that folder name is already owned by another task, a numbered folder is used.
+Each task writes archives to a folder named after the task inside its selected archive directory. If that folder name is already owned by another task, a numbered folder is used. Deleting a task also removes its owned archive folders and all ZIP files inside them.
 
 Archives are timestamped ZIP files. A new archive is validated before it is retained. Set the size limit to `0` to disable it. ZIP files created by other tools are left alone.
 

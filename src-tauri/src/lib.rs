@@ -792,7 +792,18 @@ fn delete_task(id: String, state: State<'_, AppState>) -> Result<(), String> {
         .data
         .lock()
         .map_err(|_| msg!("配置锁定失败", "Configuration lock failed"))?;
+    let task = data
+        .tasks
+        .iter()
+        .find(|task| task.id == id)
+        .cloned()
+        .ok_or_else(|| msg!("找不到该任务", "Task not found"))?;
+    let resolved = task.with_defaults(&data);
+    if !resolved.archive_dir.trim().is_empty() {
+        remove_task_archive_folders(Path::new(&resolved.archive_dir), &id)?;
+    }
     data.tasks.retain(|task| task.id != id);
+    data.history.retain(|record| record.task_id != id);
     drop(data);
     state.save()
 }
@@ -1302,6 +1313,32 @@ fn resolve_task_archive_dir(target: &Path, task: &ArchiveTask) -> PathBuf {
         }
     }
     unreachable!()
+}
+
+/// Remove every archive folder that carries this task's ownership marker.
+fn remove_task_archive_folders(target: &Path, task_id: &str) -> Result<Vec<PathBuf>, String> {
+    let mut removed = Vec::new();
+    if !target.is_dir() {
+        return Ok(removed);
+    }
+    let entries = fs::read_dir(target)
+        .map_err(|e| msg!("无法读取归档目录：{e}", "Cannot read archive directory: {e}"))?;
+    for entry in entries.flatten() {
+        let path = entry.path();
+        let is_dir = fs::symlink_metadata(&path).is_ok_and(|meta| meta.is_dir());
+        if !is_dir || !task_marker_matches(&path, task_id) {
+            continue;
+        }
+        fs::remove_dir_all(&path).map_err(|e| {
+            msg!(
+                "无法删除归档文件夹 {}：{e}",
+                "Cannot delete archive folder {}: {e}",
+                path.display()
+            )
+        })?;
+        removed.push(path);
+    }
+    Ok(removed)
 }
 
 fn task_archive_dir(target: &Path, task: &ArchiveTask) -> std::io::Result<PathBuf> {
@@ -2400,5 +2437,30 @@ mod tests {
         let record = write_archive(&files_only).unwrap().record.unwrap();
         let zip = ZipArchive::new(File::open(record.path).unwrap()).unwrap();
         assert!(zip.file_names().any(|name| name == "extra.cfg"));
+    }
+
+    #[test]
+    fn deleting_a_task_removes_only_its_owned_archive_folders() {
+        let fixture = tempfile::tempdir().unwrap();
+        let target = fixture.path().join("target");
+        let owned = target.join("Owned");
+        let renamed = target.join("Owned (2)");
+        let other = target.join("Other");
+        let unowned = target.join("Manual");
+        for folder in [&owned, &renamed, &other, &unowned] {
+            fs::create_dir_all(folder).unwrap();
+            fs::write(folder.join("archive.zip"), b"zip").unwrap();
+        }
+        fs::write(owned.join(TASK_MARKER), "task-a").unwrap();
+        fs::write(renamed.join(TASK_MARKER), "task-a").unwrap();
+        fs::write(other.join(TASK_MARKER), "task-b").unwrap();
+        fs::write(unowned.join("keep.txt"), b"keep").unwrap();
+
+        let removed = remove_task_archive_folders(&target, "task-a").unwrap();
+        assert_eq!(removed.len(), 2);
+        assert!(!owned.exists());
+        assert!(!renamed.exists());
+        assert!(other.join("archive.zip").exists());
+        assert!(unowned.join("keep.txt").exists());
     }
 }

@@ -133,8 +133,8 @@ const english: Record<string, string> = {
   "启用定时": "Enable schedule",
   "编辑任务": "Edit task",
   "删除任务": "Delete task",
-  "删除任务“{name}”？已生成的归档文件不会删除。":
-    "Delete task \"{name}\"? Existing archive files will not be deleted.",
+  "删除任务“{name}”？该任务的专属归档文件夹及其中所有 ZIP 文件也会被删除，此操作无法撤销。":
+    "Delete task \"{name}\"? Its dedicated archive folder and every ZIP file inside will also be deleted. This cannot be undone.",
   "完成的归档会按任务显示在这里":
     "Completed archives are grouped by task here",
   "最近归档 {date}": "Last archive {date}",

@@ -1502,7 +1502,7 @@ function App() {
                             setConfirmRequest({
                               title: t("删除任务"),
                               message: t(
-                                "删除任务“{name}”？已生成的归档文件不会删除。",
+                                "删除任务“{name}”？该任务的专属归档文件夹及其中所有 ZIP 文件也会被删除，此操作无法撤销。",
                                 { name: task.name },
                               ),
                               confirmLabel: t("确认删除"),
