@@ -821,11 +821,8 @@ function App() {
     }
   }
 
-  async function dismissLimitWarning(
-    taskId: string,
-    kind: "count" | "size",
-  ) {
-    await run(() => invoke("dismiss_limit_warning", { id: taskId, kind }));
+  async function dismissLimitWarning(taskId: string) {
+    await run(() => invoke("dismiss_limit_warning", { id: taskId }));
   }
 
   async function saveDraft(event: React.FormEvent<HTMLFormElement>) {
@@ -1166,10 +1163,7 @@ function App() {
                   <button
                     type="button"
                     className="limit-alert-confirm"
-                    onClick={() =>
-                      task.limitWarning &&
-                      void dismissLimitWarning(task.id, task.limitWarning.kind)
-                    }
+                    onClick={() => void dismissLimitWarning(task.id)}
                   >
                     <Check size={15} />
                     {t("我已确认")}
