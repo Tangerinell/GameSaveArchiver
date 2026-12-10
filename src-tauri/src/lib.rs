@@ -1064,6 +1064,15 @@ fn send_limit_notification(app: &AppHandle, task: &ArchiveTask, warning: &LimitW
         if let Err(error) = Toast::new(app.config().identifier.as_str())
             .title(&title)
             .text1(&body)
+            .on_activated({
+                let app = app.clone();
+                move |_| {
+                    let app = app.clone();
+                    let main_app = app.clone();
+                    let _ = app.run_on_main_thread(move || show_main_window(&main_app));
+                    Ok(())
+                }
+            })
             .show()
         {
             eprintln!("Windows notification failed: {error:?}");
