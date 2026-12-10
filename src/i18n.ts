@@ -177,6 +177,7 @@ const english: Record<string, string> = {
   "归档目录": "Archive folder",
   "选择全局归档目录": "Choose the global archive folder",
   "浏览": "Browse",
+  "清除路径": "Clear path",
   "已保存": "Saved",
   "保存预设": "Save preset",
   "关于": "About",

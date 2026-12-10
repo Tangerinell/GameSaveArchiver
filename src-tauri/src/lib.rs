@@ -1592,10 +1592,27 @@ fn write_archive(task: &ArchiveTask) -> Result<ArchiveWrite, String> {
         (current_count + 1, current_bytes + size_bytes)
     };
     let paused = task.retention_policy == RetentionPolicy::Pause;
-    let limit_warning = if final_count >= task.retention_count as usize {
+    let overwrite = !paused;
+    let count_limit_reached = if overwrite {
+        current_count + 1 >= task.retention_count as usize
+    } else {
+        final_count >= task.retention_count as usize
+    };
+    let size_limit_reached = task.retention_bytes() > 0
+        && if overwrite {
+            current_bytes + size_bytes >= task.retention_bytes()
+        } else {
+            final_bytes >= task.retention_bytes()
+        };
+    let warning_bytes = if overwrite {
+        current_bytes + size_bytes
+    } else {
+        final_bytes
+    };
+    let limit_warning = if count_limit_reached {
         Some(LimitWarning::count(task, final_count, paused))
-    } else if task.retention_bytes() > 0 && final_bytes >= task.retention_bytes() {
-        Some(LimitWarning::size(task, final_bytes, paused))
+    } else if size_limit_reached {
+        Some(LimitWarning::size(task, warning_bytes, paused))
     } else {
         None
     };
@@ -2083,7 +2100,9 @@ mod tests {
         };
         let outcome = write_archive(&task).unwrap();
         assert!(outcome.cleanup_error.is_none());
-        assert!(outcome.limit_warning.is_none());
+        let warning = outcome.limit_warning.expect("count limit warning");
+        assert!(matches!(warning.kind, LimitKind::Count));
+        assert!(!warning.paused);
         let record = outcome.record.unwrap();
         assert!(!count_victim.exists());
         assert!(!size_victim.exists());
@@ -2165,6 +2184,61 @@ mod tests {
             vec![first_path]
         );
         let task_dir = target.join("OverwriteTest");
+        assert_eq!(managed_archives(&task_dir).unwrap().len(), 1);
+    }
+
+    #[test]
+    fn overwrite_policy_warns_when_the_size_limit_is_reached() {
+        let fixture = tempfile::tempdir().unwrap();
+        let source = fixture.path().join("source");
+        let target = fixture.path().join("target");
+        fs::create_dir(&source).unwrap();
+        let mut seed = 0x1234_5678_9ABC_DEF0u64;
+        let payload: Vec<u8> = (0..700 * 1024)
+            .map(|_| {
+                seed ^= seed << 13;
+                seed ^= seed >> 7;
+                seed ^= seed << 17;
+                (seed & 0xFF) as u8
+            })
+            .collect();
+        fs::write(source.join("save.dat"), &payload).unwrap();
+        let task = ArchiveTask {
+            id: "size-overwrite-test".into(),
+            name: "SizeOverwriteTest".into(),
+            source_dir: source.to_string_lossy().into_owned(),
+            source_files: Vec::new(),
+            archive_dir: target.to_string_lossy().into_owned(),
+            follow_global: false,
+            preset_id: None,
+            interval_value: 1,
+            interval_unit: IntervalUnit::Seconds,
+            retention_count: 30,
+            retention_size_mib: 1,
+            retention_policy: RetentionPolicy::Overwrite,
+            game_exe: None,
+            enabled: true,
+            mute_count_limit_warnings: false,
+            mute_size_limit_warnings: false,
+            last_archive: None,
+            last_error: None,
+            limit_warning: None,
+        };
+
+        let first = write_archive(&task).unwrap();
+        assert!(first.record.is_some());
+        assert!(first.limit_warning.is_none());
+
+        thread::sleep(Duration::from_millis(5));
+        let second = write_archive(&task).unwrap();
+        assert!(second.record.is_some());
+        let warning = second.limit_warning.expect("size limit warning");
+        assert!(matches!(warning.kind, LimitKind::Size));
+        assert!(!warning.paused);
+        assert_eq!(warning.limit, 1024 * 1024);
+        assert!(warning.current >= warning.limit);
+        assert_eq!(second.overwritten_paths.len(), 1);
+        let task_dir = target.join("SizeOverwriteTest");
         assert_eq!(managed_archives(&task_dir).unwrap().len(), 1);
     }
 

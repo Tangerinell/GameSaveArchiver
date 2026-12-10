@@ -1268,6 +1268,28 @@ button {
   font-size: 9px;
   white-space: nowrap;
 }
+.path-input .path-clear {
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  display: grid;
+  place-items: center;
+  border-radius: 5px;
+  background: transparent;
+  color: #a1a4b2;
+}
+.path-input .path-clear:hover {
+  background: #fff0ef;
+  color: #ce626b;
+}
+:root[data-theme="dark"] .path-input .path-clear {
+  background: transparent;
+  color: #9da1b4;
+}
+:root[data-theme="dark"] .path-input .path-clear:hover {
+  background: #3b282e;
+  color: #f08b91;
+}
 .form-columns {
   display: grid;
   grid-template-columns: 1fr 1fr;

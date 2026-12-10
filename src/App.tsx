@@ -1292,6 +1292,16 @@ function App() {
                             )}
                           </span>
                         </div>
+                        {task.sourceFiles.length > 0 && (
+                          <div className="task-path">
+                            <File size={13} />
+                            <span title={task.sourceFiles.join("\n")}>
+                              {t("{count} 个指定文件", {
+                                count: task.sourceFiles.length,
+                              })}
+                            </span>
+                          </div>
+                        )}
                         <div className="task-path">
                           <Folder size={13} />
                           <span title={task.sourceDir}>
@@ -1331,16 +1341,6 @@ function App() {
                             <FolderOpen size={12} />
                           </button>
                         </div>
-                        {task.sourceFiles.length > 0 && (
-                          <div className="task-path">
-                            <File size={13} />
-                            <span title={task.sourceFiles.join("\n")}>
-                              {t("{count} 个指定文件", {
-                                count: task.sourceFiles.length,
-                              })}
-                            </span>
-                          </div>
-                        )}
                         <div className="task-meta">
                           <span>
                             <Clock3 size={13} />{" "}
@@ -1823,6 +1823,17 @@ function App() {
                         }
                         placeholder={t("选择全局归档目录")}
                       />
+                      {displayedSettings.archiveDir && (
+                        <button
+                          type="button"
+                          className="path-clear"
+                          title={t("清除路径")}
+                          aria-label={t("清除路径")}
+                          onClick={() => editSettings({ archiveDir: "" })}
+                        >
+                          <X size={14} />
+                        </button>
+                      )}
                       <button
                         type="button"
                         onClick={() => void chooseDefaultFolder()}
@@ -1944,6 +1955,17 @@ function App() {
                   }
                   placeholder={t("选择游戏存档所在文件夹")}
                 />
+                {draft.sourceDir && (
+                  <button
+                    type="button"
+                    className="path-clear"
+                    title={t("清除路径")}
+                    aria-label={t("清除路径")}
+                    onClick={() => setDraft({ ...draft, sourceDir: "" })}
+                  >
+                    <X size={14} />
+                  </button>
+                )}
                 <button
                   type="button"
                   onClick={() => void chooseFolder("sourceDir")}
@@ -2053,6 +2075,19 @@ function App() {
                     }
                     placeholder={t("选择 ZIP 归档的保存位置")}
                   />
+                  {effectiveSettings(draft).archiveDir && (
+                    <button
+                      type="button"
+                      className="path-clear"
+                      title={t("清除路径")}
+                      aria-label={t("清除路径")}
+                      onClick={() =>
+                        setDraft({ ...draft, archiveDir: "" })
+                      }
+                    >
+                      <X size={14} />
+                    </button>
+                  )}
                   <button
                     type="button"
                     onClick={() => void chooseFolder("archiveDir")}
@@ -2104,6 +2139,17 @@ function App() {
                   }
                   placeholder={t("选择游戏 .exe，留空则按间隔归档")}
                 />
+                {draft.gameExe && (
+                  <button
+                    type="button"
+                    className="path-clear"
+                    title={t("清除路径")}
+                    aria-label={t("清除路径")}
+                    onClick={() => setDraft({ ...draft, gameExe: null })}
+                  >
+                    <X size={14} />
+                  </button>
+                )}
                 <button type="button" onClick={() => void chooseGame()}>
                   <Gamepad2 size={16} />
                   {t("选择程序")}
