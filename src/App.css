@@ -481,7 +481,9 @@ button {
 .task-title-line {
   display: flex;
   align-items: center;
+  flex-wrap: wrap;
   gap: 9px;
+  row-gap: 5px;
 }
 .task-title-line h3 {
   font-size: 13px;

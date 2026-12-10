@@ -146,15 +146,6 @@ const sectionTitles = {
 };
 
 function taskStatus(task: Task, gameRunning: boolean | undefined, t: Translate) {
-  if (task.limitWarning) {
-    return {
-      label:
-        task.limitWarning.paused || !task.enabled
-          ? t("已达归档上限，任务已暂停")
-          : t("已达归档上限，正在覆盖早期存档"),
-      tone: "limit",
-    };
-  }
   if (!task.gameExe) {
     return {
       label: task.enabled ? t("定时归档已启用") : t("定时归档已暂停"),
@@ -173,6 +164,13 @@ function taskStatus(task: Task, gameRunning: boolean | undefined, t: Translate) 
         label: t("自动监视已启用 · 等待游戏启动"),
         tone: "monitor-waiting",
       };
+}
+
+function limitStatusLabel(task: Task, t: Translate) {
+  if (!task.limitWarning) return "";
+  return task.limitWarning.paused || !task.enabled
+    ? t("已达归档上限，任务已暂停")
+    : t("已达归档上限，正在覆盖早期存档");
 }
 
 function formatDate(value: string | null, language: Language) {
@@ -1272,6 +1270,12 @@ function App() {
                             <i />
                             {taskStatus(task, data.gameRunning[task.id], t).label}
                           </span>
+                          {task.limitWarning && (
+                            <span className="status-pill limit">
+                              <i />
+                              {limitStatusLabel(task, t)}
+                            </span>
+                          )}
                           <span
                             className={`task-kind ${task.gameExe ? "process-kind" : "timer-kind"}`}
                           >
@@ -1327,6 +1331,16 @@ function App() {
                             <FolderOpen size={12} />
                           </button>
                         </div>
+                        {task.sourceFiles.length > 0 && (
+                          <div className="task-path">
+                            <File size={13} />
+                            <span title={task.sourceFiles.join("\n")}>
+                              {t("{count} 个指定文件", {
+                                count: task.sourceFiles.length,
+                              })}
+                            </span>
+                          </div>
+                        )}
                         <div className="task-meta">
                           <span>
                             <Clock3 size={13} />{" "}
@@ -1350,14 +1364,6 @@ function App() {
                               ? t(" · 达上限暂停")
                               : t(" · 达上限覆盖")}
                           </span>
-                          {task.sourceFiles.length > 0 && (
-                            <span title={task.sourceFiles.join("\n")}>
-                              <File size={13} />
-                              {t("{count} 个指定文件", {
-                                count: task.sourceFiles.length,
-                              })}
-                            </span>
-                          )}
                           {task.muteCountLimitWarnings && (
                             <span className="task-muted">
                               <BellOff size={13} />
