@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { invoke } from "@tauri-apps/api/core";
 import { getVersion } from "@tauri-apps/api/app";
 import { open } from "@tauri-apps/plugin-dialog";
@@ -9,8 +10,10 @@ import {
   ArrowDownToLine,
   Check,
   Clock3,
+  ChevronDown,
   ChevronRight,
   ExternalLink,
+  File,
   Folder,
   FolderOpen,
   Gamepad2,
@@ -18,6 +21,7 @@ import {
   History,
   LoaderCircle,
   Moon,
+  OctagonExclamationPoint,
   Pause,
   Play,
   Plus,
@@ -30,6 +34,7 @@ import {
 import "./App.css";
 
 type IntervalUnit = "seconds" | "minutes" | "hours";
+type RetentionPolicy = "overwrite" | "pause";
 const intervalLabels: Record<IntervalUnit, string> = {
   seconds: "秒",
   minutes: "分钟",
@@ -37,10 +42,20 @@ const intervalLabels: Record<IntervalUnit, string> = {
 };
 const repositoryUrl = "https://github.com/Tangerinell/GameSaveArchiver";
 
+type LimitWarning = {
+  kind: "count" | "size";
+  current: number;
+  limit: number;
+  paused: boolean;
+  message: string;
+  createdAt: string;
+};
+
 type Task = {
   id: string;
   name: string;
   sourceDir: string;
+  sourceFiles: string[];
   archiveDir: string;
   followGlobal: boolean;
   presetId: string | null;
@@ -48,10 +63,12 @@ type Task = {
   intervalUnit: IntervalUnit;
   retentionCount: number;
   retentionSizeMib: number;
+  retentionPolicy: RetentionPolicy;
   gameExe: string | null;
   enabled: boolean;
   lastArchive: string | null;
   lastError: string | null;
+  limitWarning: LimitWarning | null;
 };
 
 type RecordItem = {
@@ -77,6 +94,7 @@ type ArchiveDefaults = Pick<
   | "intervalUnit"
   | "retentionCount"
   | "retentionSizeMib"
+  | "retentionPolicy"
 >;
 type ViewState = {
   tasks: Task[];
@@ -90,7 +108,7 @@ type ViewState = {
   gameRunning: Record<string, boolean>;
   taskArchiveDirs: Record<string, string>;
 };
-type Draft = Omit<Task, "lastArchive" | "lastError">;
+type Draft = Omit<Task, "lastArchive" | "lastError" | "limitWarning">;
 
 const initialDefaults: ArchiveDefaults = {
   archiveDir: "",
@@ -98,6 +116,7 @@ const initialDefaults: ArchiveDefaults = {
   intervalUnit: "minutes",
   retentionCount: 30,
   retentionSizeMib: 0,
+  retentionPolicy: "overwrite",
 };
 
 const blankDraft = (defaults: ArchiveDefaults): Draft => ({
@@ -107,6 +126,7 @@ const blankDraft = (defaults: ArchiveDefaults): Draft => ({
   id: crypto.randomUUID(),
   name: "",
   sourceDir: "",
+  sourceFiles: [],
   gameExe: null,
   enabled: false,
 });
@@ -118,6 +138,15 @@ const sectionTitles = {
 };
 
 function taskStatus(task: Task, gameRunning?: boolean) {
+  if (task.limitWarning) {
+    return {
+      label:
+        task.limitWarning.paused || !task.enabled
+          ? "已达归档上限，任务已暂停"
+          : "已达归档上限，正在覆盖早期存档",
+      tone: "limit",
+    };
+  }
   if (!task.gameExe) {
     return {
       label: task.enabled ? "定时归档已启用" : "定时归档已暂停",
@@ -152,6 +181,190 @@ function formatSize(bytes: number) {
   return `${(bytes / 1024 ** 3).toFixed(2)} GB`;
 }
 
+function formatLimitProgress(warning: LimitWarning) {
+  return warning.kind === "count"
+    ? `${warning.current} / ${warning.limit} 份`
+    : `${formatSize(warning.current)} / ${formatSize(warning.limit)}`;
+}
+
+type SelectOption = { value: string; label: string };
+
+function SelectMenu({
+  value,
+  options,
+  onChange,
+  disabled,
+  label,
+}: {
+  value: string;
+  options: SelectOption[];
+  onChange: (value: string) => void;
+  disabled?: boolean;
+  label: string;
+}) {
+  const [open, setOpen] = useState(false);
+  const [activeIndex, setActiveIndex] = useState(0);
+  const [placement, setPlacement] = useState<"down" | "up">("down");
+  const [menuStyle, setMenuStyle] = useState<React.CSSProperties>({});
+  const rootRef = useRef<HTMLDivElement>(null);
+  const triggerRef = useRef<HTMLButtonElement>(null);
+  const popoverRef = useRef<HTMLDivElement>(null);
+  const selectedIndex = Math.max(
+    0,
+    options.findIndex((option) => option.value === value),
+  );
+
+  function openMenu() {
+    if (disabled || options.length === 0) return;
+    setActiveIndex(selectedIndex);
+    const rect = triggerRef.current?.getBoundingClientRect();
+    if (rect) {
+      const scale =
+        Number.parseFloat(
+          getComputedStyle(document.documentElement).getPropertyValue(
+            "--ui-scale",
+          ),
+        ) || 1;
+      const menuHeight = Math.min(244, options.length * 34 + 10) * scale;
+      const openUp =
+        window.innerHeight - rect.bottom < menuHeight + 10 &&
+        rect.top > menuHeight + 10;
+      setPlacement(openUp ? "up" : "down");
+      setMenuStyle({
+        left: rect.left,
+        width: rect.width,
+        top: openUp ? undefined : rect.bottom + 6,
+        bottom: openUp ? window.innerHeight - rect.top + 6 : undefined,
+        fontSize: `${10 * scale}px`,
+      });
+    }
+    setOpen(true);
+  }
+
+  function choose(option: SelectOption) {
+    onChange(option.value);
+    setOpen(false);
+    triggerRef.current?.focus();
+  }
+
+  useEffect(() => {
+    if (!open) return;
+    function onPointerDown(event: PointerEvent) {
+      const target = event.target as Node;
+      if (
+        !rootRef.current?.contains(target) &&
+        !popoverRef.current?.contains(target)
+      ) {
+        setOpen(false);
+      }
+    }
+    function onKeyDown(event: KeyboardEvent) {
+      if (event.key === "Escape") {
+        setOpen(false);
+        triggerRef.current?.focus();
+      }
+    }
+    function closeForLayoutChange() {
+      setOpen(false);
+    }
+    function onScroll(event: Event) {
+      if (
+        event.target instanceof Node &&
+        popoverRef.current?.contains(event.target)
+      ) {
+        return;
+      }
+      setOpen(false);
+    }
+    document.addEventListener("pointerdown", onPointerDown);
+    document.addEventListener("keydown", onKeyDown);
+    window.addEventListener("resize", closeForLayoutChange);
+    window.addEventListener("scroll", onScroll, true);
+    return () => {
+      document.removeEventListener("pointerdown", onPointerDown);
+      document.removeEventListener("keydown", onKeyDown);
+      window.removeEventListener("resize", closeForLayoutChange);
+      window.removeEventListener("scroll", onScroll, true);
+    };
+  }, [open]);
+
+  function handleKeyDown(event: React.KeyboardEvent<HTMLButtonElement>) {
+    if (disabled) return;
+    if (!open) {
+      if (["ArrowDown", "ArrowUp", "Enter", " "].includes(event.key)) {
+        event.preventDefault();
+        openMenu();
+      }
+      return;
+    }
+    if (event.key === "ArrowDown") {
+      event.preventDefault();
+      setActiveIndex((index) => (index + 1) % options.length);
+    } else if (event.key === "ArrowUp") {
+      event.preventDefault();
+      setActiveIndex(
+        (index) => (index - 1 + options.length) % options.length,
+      );
+    } else if (event.key === "Enter" || event.key === " ") {
+      event.preventDefault();
+      choose(options[activeIndex]);
+    } else if (event.key === "Tab") {
+      setOpen(false);
+    }
+  }
+
+  const selected = options.find((option) => option.value === value);
+
+  return (
+    <div
+      className={`select-menu ${open ? "is-open" : ""} ${disabled ? "is-disabled" : ""}`}
+      ref={rootRef}
+    >
+      <button
+        type="button"
+        ref={triggerRef}
+        className="select-trigger"
+        role="combobox"
+        aria-label={label}
+        aria-haspopup="listbox"
+        aria-expanded={open}
+        disabled={disabled}
+        onClick={() => (open ? setOpen(false) : openMenu())}
+        onKeyDown={handleKeyDown}
+      >
+        <span>{selected?.label ?? "请选择"}</span>
+        <ChevronDown size={15} aria-hidden="true" />
+      </button>
+      {open &&
+        createPortal(
+          <div
+            className={`select-popover ${placement === "up" ? "is-up" : ""}`}
+            style={menuStyle}
+            ref={popoverRef}
+            role="listbox"
+            aria-label={label}
+          >
+            {options.map((option, index) => (
+              <button
+                type="button"
+                key={option.value}
+                role="option"
+                aria-selected={option.value === value}
+                className={`select-option ${option.value === value ? "is-selected" : ""} ${index === activeIndex ? "is-active" : ""}`}
+                onMouseEnter={() => setActiveIndex(index)}
+                onClick={() => choose(option)}
+              >
+                <span>{option.label}</span>
+                {option.value === value && <Check size={14} />}
+              </button>
+            ))}
+          </div>,
+          document.body,
+        )}
+    </div>
+  );
+}
+
 function ArchiveLimitFields({
   value,
   onChange,
@@ -175,21 +388,20 @@ function ArchiveLimitFields({
             }
           />
         </label>
-        <label className="field-label">
+        <div className="field-label">
           间隔单位
-          <select
+          <SelectMenu
+            label="间隔单位"
             value={value.intervalUnit}
-            onChange={(event) =>
-              onChange({ intervalUnit: event.target.value as IntervalUnit })
+            options={Object.entries(intervalLabels).map(([value, label]) => ({
+              value,
+              label,
+            }))}
+            onChange={(next) =>
+              onChange({ intervalUnit: next as IntervalUnit })
             }
-          >
-            {Object.entries(intervalLabels).map(([value, label]) => (
-              <option key={value} value={value}>
-                {label}
-              </option>
-            ))}
-          </select>
-        </label>
+          />
+        </div>
       </div>
       <div className="form-columns">
         <label className="field-label">
@@ -219,6 +431,25 @@ function ArchiveLimitFields({
           />
           <small className="field-hint">0 表示不限制总大小。</small>
         </label>
+      </div>
+      <div className="field-label">
+        达到上限后
+        <SelectMenu
+          label="达到上限后"
+          value={value.retentionPolicy}
+          options={[
+            { value: "overwrite", label: "覆盖最早的归档并继续" },
+            { value: "pause", label: "强制暂停任务并提醒" },
+          ]}
+          onChange={(next) =>
+            onChange({ retentionPolicy: next as RetentionPolicy })
+          }
+        />
+        <small className="field-hint">
+          {value.retentionPolicy === "pause"
+            ? "达到份数或总大小上限时不再创建新归档，并暂停该任务，等待手动处理。"
+            : "达到份数或总大小上限时自动删除最早的归档，为新归档让出空间；达到上限时会发送提醒。"}
+        </small>
       </div>
     </>
   );
@@ -339,6 +570,10 @@ function App() {
 
   const enabledCount = useMemo(
     () => data.tasks.filter((task) => task.enabled).length,
+    [data.tasks],
+  );
+  const limitTasks = useMemo(
+    () => data.tasks.filter((task) => task.limitWarning),
     [data.tasks],
   );
 
@@ -488,6 +723,33 @@ function App() {
       setDraft((current) =>
         current ? { ...current, gameExe: selected } : current,
       );
+  }
+
+  async function chooseSourceFiles() {
+    try {
+      const selected = await open({
+        multiple: true,
+        title: "选择要额外归档的文件",
+      });
+      if (!selected) return;
+      const picked = Array.isArray(selected) ? selected : [selected];
+      setDraft((current) =>
+        current
+          ? {
+              ...current,
+              sourceFiles: Array.from(
+                new Set([...current.sourceFiles, ...picked]),
+              ),
+            }
+          : current,
+      );
+    } catch (cause) {
+      setError(String(cause));
+    }
+  }
+
+  async function dismissLimitWarning(taskId: string) {
+    await run(() => invoke("dismiss_limit_warning", { id: taskId }));
   }
 
   async function saveDraft(event: React.FormEvent<HTMLFormElement>) {
@@ -712,6 +974,43 @@ function App() {
             </div>
           )}
 
+          {activeSection === "tasks" &&
+            limitTasks.map((task) => (
+              <section
+                className="limit-alert"
+                role="alert"
+                aria-live="assertive"
+                key={task.id}
+              >
+                <div className="limit-alert-icon">
+                  <OctagonExclamationPoint size={21} />
+                </div>
+                <div className="limit-alert-body">
+                  <strong>
+                    任务“{task.name}”：{task.limitWarning?.message}
+                  </strong>
+                  <span>
+                    当前进度{" "}
+                    {task.limitWarning
+                      ? formatLimitProgress(task.limitWarning)
+                      : ""}
+                    。
+                    {task.limitWarning?.paused
+                      ? "清理旧归档、调整上限，或在设置中改为“覆盖最早的归档并继续”后，可重新启用该任务。"
+                      : "任务仍在继续归档；如不处理，最早期的存档会被自动删除。清理旧归档或调高上限后，可继续保留更多存档。"}
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  className="limit-alert-confirm"
+                  onClick={() => void dismissLimitWarning(task.id)}
+                >
+                  <Check size={15} />
+                  我已确认
+                </button>
+              </section>
+            ))}
+
           {activeSection === "tasks" ? (
             <>
               <section className="summary-grid">
@@ -833,16 +1132,20 @@ function App() {
                         </div>
                         <div className="task-path">
                           <Folder size={13} />
-                          <span title={task.sourceDir}>{task.sourceDir}</span>
-                          <button
-                            type="button"
-                            className="path-open"
-                            title="打开存档源目录"
-                            aria-label="打开存档源目录"
-                            onClick={() => void openFolder(task.sourceDir)}
-                          >
-                            <FolderOpen size={12} />
-                          </button>
+                          <span title={task.sourceDir}>
+                            {task.sourceDir || "未指定源目录，仅归档指定文件"}
+                          </span>
+                          {task.sourceDir && (
+                            <button
+                              type="button"
+                              className="path-open"
+                              title="打开存档源目录"
+                              aria-label="打开存档源目录"
+                              onClick={() => void openFolder(task.sourceDir)}
+                            >
+                              <FolderOpen size={12} />
+                            </button>
+                          )}
                         </div>
                         <div className="task-path">
                           <Archive size={13} />
@@ -880,7 +1183,16 @@ function App() {
                             最多 {effectiveSettings(task).retentionCount} 份
                             {effectiveSettings(task).retentionSizeMib > 0 &&
                               ` · ${effectiveSettings(task).retentionSizeMib} MiB`}
+                            {effectiveSettings(task).retentionPolicy === "pause"
+                              ? " · 达上限暂停"
+                              : " · 达上限覆盖"}
                           </span>
+                          {task.sourceFiles.length > 0 && (
+                            <span title={task.sourceFiles.join("\n")}>
+                              <File size={13} />
+                              {task.sourceFiles.length} 个指定文件
+                            </span>
+                          )}
                           {task.followGlobal && (
                             <span>
                               {data.archivePresets.find(
@@ -943,6 +1255,7 @@ function App() {
                               id: task.id,
                               name: task.name,
                               sourceDir: task.sourceDir,
+                              sourceFiles: task.sourceFiles,
                               archiveDir: task.archiveDir,
                               followGlobal: task.followGlobal,
                               presetId: task.presetId,
@@ -950,6 +1263,7 @@ function App() {
                               intervalUnit: task.intervalUnit,
                               retentionCount: task.retentionCount,
                               retentionSizeMib: task.retentionSizeMib,
+                              retentionPolicy: task.retentionPolicy,
                               gameExe: task.gameExe,
                               enabled: task.enabled,
                             })
@@ -1008,15 +1322,17 @@ function App() {
                       <ChevronRight size={17} />
                     </button>
                     <div className="history-task-shortcuts">
-                      <button
-                        type="button"
-                        className="path-open"
-                        title="打开存档源目录"
-                        aria-label="打开存档源目录"
-                        onClick={() => void openFolder(task.sourceDir)}
-                      >
-                        <Folder size={13} />
-                      </button>
+                      {task.sourceDir && (
+                        <button
+                          type="button"
+                          className="path-open"
+                          title="打开存档源目录"
+                          aria-label="打开存档源目录"
+                          onClick={() => void openFolder(task.sourceDir)}
+                        >
+                          <Folder size={13} />
+                        </button>
+                      )}
                       <button
                         type="button"
                         className="path-open"
@@ -1172,24 +1488,25 @@ function App() {
                     </p>
                   </div>
                 </div>
-                <label className="field-label">
+                <div className="field-label">
                   删除方式
-                  <select
-                    className="app-select"
+                  <SelectMenu
+                    label="删除方式"
                     value={data.deleteArchiveFile ? "file" : "record"}
                     disabled={loading}
-                    onChange={(event) =>
+                    options={[
+                      { value: "record", label: "仅删除记录，保留 ZIP" },
+                      { value: "file", label: "删除记录并删除 ZIP" },
+                    ]}
+                    onChange={(next) =>
                       void run(() =>
                         invoke("set_delete_archive_file", {
-                          deleteFile: event.target.value === "file",
+                          deleteFile: next === "file",
                         }),
                       )
                     }
-                  >
-                    <option value="record">仅删除记录，保留 ZIP</option>
-                    <option value="file">删除记录并删除 ZIP</option>
-                  </select>
-                </label>
+                  />
+                </div>
               </section>
               <form
                 className="settings-section settings-defaults"
@@ -1213,26 +1530,24 @@ function App() {
                   </button>
                 </div>
                 <fieldset disabled={loading || savingSettings}>
-                  <label className="field-label settings-preset-picker">
+                  <div className="field-label settings-preset-picker">
                     当前预设
-                    <select
-                      className="app-select"
+                    <SelectMenu
+                      label="当前预设"
                       value={presetId ?? ""}
-                      onChange={(event) =>
-                        selectPreset(event.target.value || null)
-                      }
-                    >
-                      <option value="">默认预设</option>
-                      {data.archivePresets.map((preset) => (
-                        <option key={preset.id} value={preset.id}>
-                          {preset.name}
-                        </option>
-                      ))}
-                      {presetId && !selectedPreset && (
-                        <option value={presetId}>新预设</option>
-                      )}
-                    </select>
-                  </label>
+                      options={[
+                        { value: "", label: "默认预设" },
+                        ...data.archivePresets.map((preset) => ({
+                          value: preset.id,
+                          label: preset.name,
+                        })),
+                        ...(presetId && !selectedPreset
+                          ? [{ value: presetId, label: "新预设" }]
+                          : []),
+                      ]}
+                      onChange={(next) => selectPreset(next || null)}
+                    />
+                  </div>
                   {presetId && (
                     <label className="field-label">
                       预设名称
@@ -1362,9 +1677,12 @@ function App() {
             </label>
             <label className="field-label">
               存档源目录
+              {draft.sourceFiles.length > 0 && (
+                <span className="field-hint inline-hint">（可选）</span>
+              )}
               <div className="path-input">
                 <input
-                  required
+                  required={draft.sourceFiles.length === 0}
                   value={draft.sourceDir}
                   onChange={(event) =>
                     setDraft({ ...draft, sourceDir: event.target.value })
@@ -1379,7 +1697,52 @@ function App() {
                   浏览
                 </button>
               </div>
+              <small className="field-hint">
+                整个文件夹会被归档。也可以不选文件夹，只添加下方的个别文件。
+              </small>
             </label>
+            <div className="field-label source-files-field">
+              指定归档文件（可选）
+              <div className="source-files-head">
+                <small className="field-hint">
+                  可添加文件夹之外、或需要单独确认的个别文件。
+                </small>
+                <button
+                  type="button"
+                  className="secondary-button source-files-add"
+                  onClick={() => void chooseSourceFiles()}
+                >
+                  <File size={14} />
+                  选择文件
+                </button>
+              </div>
+              {draft.sourceFiles.length > 0 && (
+                <ul className="source-file-list">
+                  {draft.sourceFiles.map((file) => (
+                    <li key={file}>
+                      <File size={13} />
+                      <span title={file}>{file}</span>
+                      <button
+                        type="button"
+                        className="source-file-remove"
+                        title="移除这个文件"
+                        aria-label={`移除 ${file}`}
+                        onClick={() =>
+                          setDraft({
+                            ...draft,
+                            sourceFiles: draft.sourceFiles.filter(
+                              (selected) => selected !== file,
+                            ),
+                          })
+                        }
+                      >
+                        <X size={13} />
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </div>
             <label className="field-label follow-global">
               <input
                 type="checkbox"
@@ -1391,23 +1754,23 @@ function App() {
               跟随全局配置
             </label>
             {draft.followGlobal && (
-              <label className="field-label">
+              <div className="field-label">
                 归档预设
-                <select
-                  className="app-select"
+                <SelectMenu
+                  label="归档预设"
                   value={draft.presetId ?? ""}
-                  onChange={(event) =>
-                    setDraft({ ...draft, presetId: event.target.value || null })
+                  options={[
+                    { value: "", label: "默认预设" },
+                    ...data.archivePresets.map((preset) => ({
+                      value: preset.id,
+                      label: preset.name,
+                    })),
+                  ]}
+                  onChange={(next) =>
+                    setDraft({ ...draft, presetId: next || null })
                   }
-                >
-                  <option value="">默认预设</option>
-                  {data.archivePresets.map((preset) => (
-                    <option key={preset.id} value={preset.id}>
-                      {preset.name}
-                    </option>
-                  ))}
-                </select>
-              </label>
+                />
+              </div>
             )}
             {draft.followGlobal &&
               !effectiveSettings(draft).archiveDir.trim() && (

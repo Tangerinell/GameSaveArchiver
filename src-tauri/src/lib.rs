@@ -1,7 +1,7 @@
 use std::{
     collections::{HashMap, HashSet},
     fs::{self, File},
-    io::{Read, Write},
+    io::{Read, Seek, Write},
     path::{Path, PathBuf},
     sync::Mutex,
     thread,
@@ -17,6 +17,7 @@ use tauri::{
     tray::{MouseButton, TrayIconBuilder, TrayIconEvent},
 };
 use tauri_plugin_autostart::ManagerExt as AutostartManagerExt;
+use tauri_plugin_notification::NotificationExt;
 use tauri_plugin_opener::OpenerExt;
 use tempfile::NamedTempFile;
 use uuid::Uuid;
@@ -26,12 +27,84 @@ use zip::{CompressionMethod, ZipArchive, ZipWriter, write::SimpleFileOptions};
 const TASK_MARKER: &str = ".gamesave-task";
 const LEGACY_TASK_MARKER: &str = ".savebackup-task";
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+enum RetentionPolicy {
+    /// Remove the oldest managed archives until both limits are satisfied.
+    #[default]
+    Overwrite,
+    /// Stop archiving and wait for the user when a limit is reached.
+    Pause,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+enum LimitKind {
+    Count,
+    Size,
+}
+
+#[derive(Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct LimitWarning {
+    kind: LimitKind,
+    current: u64,
+    limit: u64,
+    /// True when the task stopped archiving instead of overwriting old archives.
+    #[serde(default)]
+    paused: bool,
+    message: String,
+    created_at: DateTime<Utc>,
+}
+
+impl LimitWarning {
+    fn count(task: &ArchiveTask, current: usize, paused: bool) -> Self {
+        let limit = u64::from(task.retention_count);
+        Self {
+            kind: LimitKind::Count,
+            current: current as u64,
+            limit,
+            paused,
+            message: if paused {
+                format!("已达到归档份数上限（{limit} 份），任务已自动暂停。")
+            } else {
+                format!("已达到归档份数上限（{limit} 份），如不处理，最早期的存档将被覆盖。")
+            },
+            created_at: Utc::now(),
+        }
+    }
+
+    fn size(task: &ArchiveTask, current: u64, paused: bool) -> Self {
+        let limit = task.retention_bytes();
+        Self {
+            kind: LimitKind::Size,
+            current,
+            limit,
+            paused,
+            message: if paused {
+                format!(
+                    "已达到归档总大小上限（{} MiB），任务已自动暂停。",
+                    task.retention_size_mib
+                )
+            } else {
+                format!(
+                    "已达到归档总大小上限（{} MiB），如不处理，最早期的存档将被覆盖。",
+                    task.retention_size_mib
+                )
+            },
+            created_at: Utc::now(),
+        }
+    }
+}
+
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct ArchiveTask {
     id: String,
     name: String,
     source_dir: String,
+    #[serde(default)]
+    source_files: Vec<String>,
     archive_dir: String,
     #[serde(default)]
     follow_global: bool,
@@ -44,12 +117,16 @@ struct ArchiveTask {
     retention_count: u32,
     #[serde(default)]
     retention_size_mib: u32,
+    #[serde(default)]
+    retention_policy: RetentionPolicy,
     game_exe: Option<String>,
     enabled: bool,
     #[serde(default)]
     last_archive: Option<DateTime<Utc>>,
     #[serde(default)]
     last_error: Option<String>,
+    #[serde(default)]
+    limit_warning: Option<LimitWarning>,
 }
 
 #[derive(Clone, Copy, Default, Serialize, Deserialize)]
@@ -74,6 +151,7 @@ impl ArchiveTask {
             self.interval_unit = defaults.interval_unit;
             self.retention_count = defaults.retention_count;
             self.retention_size_mib = defaults.retention_size_mib;
+            self.retention_policy = defaults.retention_policy;
         }
         self
     }
@@ -154,6 +232,8 @@ struct ArchiveDefaults {
     interval_unit: IntervalUnit,
     retention_count: u32,
     retention_size_mib: u32,
+    #[serde(default)]
+    retention_policy: RetentionPolicy,
 }
 
 impl Default for ArchiveDefaults {
@@ -164,6 +244,7 @@ impl Default for ArchiveDefaults {
             interval_unit: IntervalUnit::Minutes,
             retention_count: 30,
             retention_size_mib: 0,
+            retention_policy: RetentionPolicy::Overwrite,
         }
     }
 }
@@ -331,7 +412,8 @@ fn set_archive_defaults(
             .iter()
             .filter(|task| task.follow_global && task.preset_id == preset_id)
         {
-            archive_paths(&task.source_dir, &defaults.archive_dir)
+            let source = task.source_dir.trim();
+            archive_paths((!source.is_empty()).then_some(source), &defaults.archive_dir)
                 .map_err(|error| format!("任务“{}”：{error}", task.name))?;
         }
     }
@@ -402,6 +484,14 @@ fn save_task_inner(
     if task.name.trim().is_empty() {
         return Err("请填写任务名称".into());
     }
+    if task.source_dir.trim().is_empty() && task.source_files.is_empty() {
+        return Err("请选择存档源目录，或至少添加一个归档文件".into());
+    }
+    for file in &task.source_files {
+        if !Path::new(file).is_file() {
+            return Err(format!("归档文件不存在或无法访问：{file}"));
+        }
+    }
     if let Some(game_exe) = &task.game_exe {
         if !game_exe.is_empty() && !Path::new(game_exe).is_file() {
             return Err("游戏程序路径无效".into());
@@ -439,7 +529,11 @@ fn save_task_inner(
     }
     let effective = task.clone().with_defaults(&updated);
     validate_archive_limits(effective.interval_value, effective.retention_count)?;
-    archive_paths(&effective.source_dir, &effective.archive_dir)?;
+    let source = effective.source_dir.trim();
+    archive_paths(
+        (!source.is_empty()).then_some(source),
+        &effective.archive_dir,
+    )?;
     if let Some(existing) = updated
         .tasks
         .iter_mut()
@@ -447,6 +541,7 @@ fn save_task_inner(
     {
         task.last_archive = existing.last_archive;
         task.last_error.clone_from(&existing.last_error);
+        task.limit_warning.clone_from(&existing.limit_warning);
         *existing = task;
     } else {
         updated.tasks.push(task);
@@ -479,6 +574,19 @@ fn set_task_enabled(id: String, enabled: bool, state: State<'_, AppState>) -> Re
         .find(|task| task.id == id)
         .ok_or("找不到该任务")?;
     task.enabled = enabled;
+    drop(data);
+    state.save()
+}
+
+#[tauri::command]
+fn dismiss_limit_warning(id: String, state: State<'_, AppState>) -> Result<(), String> {
+    let mut data = state.data.lock().map_err(|_| "配置锁定失败".to_string())?;
+    let task = data
+        .tasks
+        .iter_mut()
+        .find(|task| task.id == id)
+        .ok_or("找不到该任务")?;
+    task.limit_warning = None;
     drop(data);
     state.save()
 }
@@ -659,6 +767,40 @@ fn process_matches(system: &System, exe_path: &str) -> bool {
     })
 }
 
+fn send_limit_notification(app: &AppHandle, task: &ArchiveTask, warning: &LimitWarning) {
+    let title = format!("GameSave Archiver · {}", task.name);
+    let body = if warning.paused {
+        format!(
+            "{} 请清理旧归档、调整上限，或改为覆盖最早的归档后重新启用。",
+            warning.message
+        )
+    } else {
+        format!(
+            "{} 任务仍在继续归档。如需保留，请清理旧归档或调高上限。",
+            warning.message
+        )
+    };
+    let shown = app
+        .notification()
+        .builder()
+        .title(&title)
+        .body(&body)
+        .show();
+    #[cfg(windows)]
+    if shown.is_err() {
+        // A portable build is not registered under the app identifier, so the
+        // plugin cannot always create a toast notifier. Fall back to the
+        // well-known PowerShell sender, which needs no installation.
+        use tauri_winrt_notification::Toast;
+        let _ = Toast::new(Toast::POWERSHELL_APP_ID)
+            .title(&title)
+            .text1(&body)
+            .show();
+    }
+    #[cfg(not(windows))]
+    let _ = shown;
+}
+
 fn perform_archive(app: &AppHandle, task_id: &str) -> Result<ArchiveRecord, String> {
     let state = app.state::<AppState>();
     {
@@ -680,40 +822,88 @@ fn perform_archive(app: &AppHandle, task_id: &str) -> Result<ArchiveRecord, Stri
             .map(|task| task.with_defaults(&data))
             .ok_or_else(|| "找不到该任务".to_string())
     };
-
-    let result = task.and_then(|task| write_archive(&task).map(|record| (task, record)));
-    if let Ok((task, (record, cleanup_error))) = &result {
-        if let Ok(mut data) = state.data.lock() {
-            if let Some(saved_task) = data
-                .tasks
-                .iter_mut()
-                .find(|saved_task| saved_task.id == task.id)
-            {
-                saved_task.last_archive = Some(record.created_at);
-                saved_task.last_error = cleanup_error.clone();
+    let task = match task {
+        Ok(task) => task,
+        Err(error) => {
+            if let Ok(mut busy) = state.busy.lock() {
+                busy.remove(task_id);
             }
-            data.history.insert(0, record.clone());
+            return Err(error);
         }
-    } else if let Ok(mut data) = state.data.lock() {
-        if let Some(saved_task) = data
-            .tasks
-            .iter_mut()
-            .find(|saved_task| saved_task.id == task_id)
-        {
-            saved_task.last_error = Some(
-                result
-                    .as_ref()
-                    .err()
-                    .cloned()
-                    .unwrap_or_else(|| "归档失败".into()),
-            );
+    };
+    let had_warning = task.limit_warning.is_some();
+    let mut limit_notification = None;
+    let mut record = None;
+    let mut failure = None;
+
+    match write_archive(&task) {
+        Ok(outcome) => {
+            if let Ok(mut data) = state.data.lock() {
+                if let Some(saved_task) = data
+                    .tasks
+                    .iter_mut()
+                    .find(|saved_task| saved_task.id == task.id)
+                {
+                    if let Some(saved_record) = &outcome.record {
+                        saved_task.last_archive = Some(saved_record.created_at);
+                        saved_task.last_error = outcome.cleanup_error.clone();
+                    }
+                    if let Some(warning) = &outcome.limit_warning {
+                        if warning.paused {
+                            saved_task.enabled = false;
+                        }
+                        saved_task.limit_warning = Some(warning.clone());
+                        if outcome.record.is_none() {
+                            saved_task.last_error = None;
+                        }
+                    }
+                }
+                if let Some(saved_record) = &outcome.record {
+                    data.history.insert(0, saved_record.clone());
+                }
+            }
+            if let Some(warning) = &outcome.limit_warning {
+                if !had_warning {
+                    limit_notification = Some(warning.clone());
+                }
+            }
+            if let Some(saved_record) = outcome.record {
+                record = Some(saved_record);
+            } else {
+                failure = Some(
+                    outcome
+                        .limit_warning
+                        .map(|warning| warning.message)
+                        .unwrap_or_else(|| "已达到归档上限".into()),
+                );
+            }
+        }
+        Err(error) => {
+            if let Ok(mut data) = state.data.lock() {
+                if let Some(saved_task) = data
+                    .tasks
+                    .iter_mut()
+                    .find(|saved_task| saved_task.id == task_id)
+                {
+                    saved_task.last_error = Some(error.clone());
+                }
+            }
+            failure = Some(error);
         }
     }
+
+    if let Some(warning) = limit_notification {
+        send_limit_notification(app, &task, &warning);
+    }
+
     if let Ok(mut busy) = state.busy.lock() {
         busy.remove(task_id);
     }
     let _ = state.save();
-    result.map(|(_, (record, _))| record)
+    match record {
+        Some(record) => Ok(record),
+        None => Err(failure.unwrap_or_else(|| "归档失败".into())),
+    }
 }
 
 fn task_folder_name(name: &str) -> String {
@@ -807,105 +997,287 @@ fn task_archive_dir(target: &Path, task: &ArchiveTask) -> std::io::Result<PathBu
     unreachable!()
 }
 
-fn archive_paths(source: &str, target: &str) -> Result<(PathBuf, PathBuf), String> {
+fn archive_paths(
+    source: Option<&str>,
+    target: &str,
+) -> Result<(Option<PathBuf>, PathBuf), String> {
     if target.trim().is_empty() {
         return Err("请先设置归档目录".into());
     }
-    let source = fs::canonicalize(source).map_err(|e| format!("源目录无效：{e}"))?;
-    if !source.is_dir() {
-        return Err("源路径必须是一个目录".into());
-    }
+    let source = match source.filter(|source| !source.trim().is_empty()) {
+        Some(source) => {
+            let source = fs::canonicalize(source).map_err(|e| format!("源目录无效：{e}"))?;
+            if !source.is_dir() {
+                return Err("源路径必须是一个目录".into());
+            }
+            Some(source)
+        }
+        None => None,
+    };
     fs::create_dir_all(target).map_err(|e| format!("无法创建归档目录：{e}"))?;
     let target = fs::canonicalize(target).map_err(|e| format!("归档目录无效：{e}"))?;
-    if target.starts_with(&source) {
+    if source
+        .as_ref()
+        .is_some_and(|source| target.starts_with(source))
+    {
         return Err("归档目录不能位于源目录内部".into());
     }
     Ok((source, target))
 }
 
-fn write_archive(task: &ArchiveTask) -> Result<(ArchiveRecord, Option<String>), String> {
-    let (source, target) = archive_paths(&task.source_dir, &task.archive_dir)?;
+struct ArchiveWrite {
+    record: Option<ArchiveRecord>,
+    cleanup_error: Option<String>,
+    limit_warning: Option<LimitWarning>,
+}
+
+impl ArchiveWrite {
+    fn limit(warning: LimitWarning) -> Self {
+        Self {
+            record: None,
+            cleanup_error: None,
+            limit_warning: Some(warning),
+        }
+    }
+}
+
+fn managed_archive_name(name: &str) -> bool {
+    name.strip_suffix(".zip").is_some_and(|stem| {
+        chrono::NaiveDateTime::parse_from_str(stem, "%Y%m%d-%H%M%S-%3f").is_ok()
+            || chrono::NaiveDateTime::parse_from_str(stem, "%Y%m%d-%H%M%S").is_ok()
+    })
+}
+
+fn managed_archives(directory: &Path) -> std::io::Result<Vec<(std::ffi::OsString, PathBuf, u64)>> {
+    let mut archives = Vec::new();
+    for entry in fs::read_dir(directory)? {
+        let entry = entry?;
+        let name = entry.file_name();
+        if name.to_str().is_some_and(managed_archive_name) && entry.file_type()?.is_file() {
+            let size = entry.metadata()?.len();
+            archives.push((name, entry.path(), size));
+        }
+    }
+    archives.sort_unstable_by(|left, right| left.0.cmp(&right.0));
+    Ok(archives)
+}
+
+fn zip_file_options(metadata: &fs::Metadata) -> Result<SimpleFileOptions, String> {
+    let modified = metadata
+        .modified()
+        .map_err(|e| format!("读取修改时间失败：{e}"))?;
+    let modified: DateTime<Local> = modified.into();
+    let zip_time = match modified.year() {
+        ..=1979 => zip::DateTime::from_date_and_time(1980, 1, 1, 0, 0, 0),
+        2108.. => zip::DateTime::from_date_and_time(2107, 12, 31, 23, 59, 58),
+        year => zip::DateTime::from_date_and_time(
+            year as u16,
+            modified.month() as u8,
+            modified.day() as u8,
+            modified.hour() as u8,
+            modified.minute() as u8,
+            modified.second() as u8,
+        ),
+    }
+    .map_err(|e| format!("转换 ZIP 修改时间失败：{e}"))?;
+    Ok(SimpleFileOptions::default()
+        .compression_method(CompressionMethod::Deflated)
+        .large_file(metadata.len() >= u32::MAX as u64)
+        .last_modified_time(zip_time))
+}
+
+fn add_zip_path<W: Write + Seek>(
+    zip: &mut ZipWriter<W>,
+    path: &Path,
+    name: &str,
+    metadata: &fs::Metadata,
+) -> Result<(), String> {
+    let options = zip_file_options(metadata)?;
+    if metadata.is_dir() {
+        zip.add_directory(format!("{name}/"), options)
+            .map_err(|e| format!("写入 ZIP 失败：{e}"))?;
+    } else {
+        zip.start_file(name, options)
+            .map_err(|e| format!("写入 ZIP 失败：{e}"))?;
+        let mut file =
+            File::open(path).map_err(|e| format!("无法读取文件 {}：{e}", path.display()))?;
+        std::io::copy(&mut file, zip).map_err(|e| format!("归档文件失败：{e}"))?;
+    }
+    Ok(())
+}
+
+fn unique_zip_name(base: &str, existing: &HashSet<String>) -> String {
+    if !existing.contains(base) {
+        return base.to_string();
+    }
+    let path = Path::new(base);
+    let stem = path
+        .file_stem()
+        .map(|stem| stem.to_string_lossy().into_owned())
+        .unwrap_or_else(|| base.to_string());
+    let extension = path
+        .extension()
+        .map(|extension| format!(".{}", extension.to_string_lossy()))
+        .unwrap_or_default();
+    for number in 2_u64.. {
+        let candidate = format!("{stem} ({number}){extension}");
+        if !existing.contains(&candidate) {
+            return candidate;
+        }
+    }
+    unreachable!()
+}
+
+fn write_archive(task: &ArchiveTask) -> Result<ArchiveWrite, String> {
+    let source = task.source_dir.trim();
+    let (source, target) = archive_paths(
+        (!source.is_empty()).then_some(source),
+        &task.archive_dir,
+    )?;
     let task_dir =
         task_archive_dir(&target, task).map_err(|e| format!("无法创建任务归档目录：{e}"))?;
+    let existing = managed_archives(&task_dir).map_err(|e| format!("无法读取已有归档：{e}"))?;
+    let current_count = existing.len();
+    let current_bytes: u64 = existing.iter().map(|(_, _, size)| *size).sum();
+
+    if task.retention_policy == RetentionPolicy::Pause {
+        if current_count >= task.retention_count as usize {
+            return Ok(ArchiveWrite::limit(LimitWarning::count(
+                task,
+                current_count,
+                true,
+            )));
+        }
+        if task.retention_bytes() > 0 && current_bytes >= task.retention_bytes() {
+            return Ok(ArchiveWrite::limit(LimitWarning::size(
+                task,
+                current_bytes,
+                true,
+            )));
+        }
+    }
+
     let timestamp = Local::now().format("%Y%m%d-%H%M%S-%3f").to_string();
     let filename = format!("{timestamp}.zip");
     let destination = task_dir.join(filename);
     let temp = NamedTempFile::new_in(&task_dir).map_err(|e| format!("无法创建临时归档：{e}"))?;
     let mut zip = ZipWriter::new(temp);
-    for entry in WalkDir::new(&source).min_depth(1).follow_links(false) {
-        let entry = entry.map_err(|e| format!("读取源目录失败：{e}"))?;
-        if entry.file_type().is_symlink() {
-            continue;
+    let mut names = HashSet::new();
+    if let Some(source) = &source {
+        for entry in WalkDir::new(source).min_depth(1).follow_links(false) {
+            let entry = entry.map_err(|e| format!("读取源目录失败：{e}"))?;
+            if entry.file_type().is_symlink() {
+                continue;
+            }
+            let relative = entry
+                .path()
+                .strip_prefix(source)
+                .map_err(|e| e.to_string())?;
+            let name = relative.to_string_lossy().replace('\\', "/");
+            let metadata = entry
+                .metadata()
+                .map_err(|e| format!("读取文件属性失败：{e}"))?;
+            add_zip_path(&mut zip, entry.path(), &name, &metadata)?;
+            if entry.file_type().is_file() {
+                names.insert(name);
+            }
         }
-        let relative = entry
-            .path()
-            .strip_prefix(&source)
-            .map_err(|e| e.to_string())?;
-        let name = relative.to_string_lossy().replace('\\', "/");
-        let metadata = entry
-            .metadata()
-            .map_err(|e| format!("读取文件属性失败：{e}"))?;
-        let modified = metadata
-            .modified()
-            .map_err(|e| format!("读取修改时间失败：{e}"))?;
-        let modified: DateTime<Local> = modified.into();
-        let zip_time = match modified.year() {
-            ..=1979 => zip::DateTime::from_date_and_time(1980, 1, 1, 0, 0, 0),
-            2108.. => zip::DateTime::from_date_and_time(2107, 12, 31, 23, 59, 58),
-            year => zip::DateTime::from_date_and_time(
-                year as u16,
-                modified.month() as u8,
-                modified.day() as u8,
-                modified.hour() as u8,
-                modified.minute() as u8,
-                modified.second() as u8,
-            ),
+    }
+    for selected in &task.source_files {
+        let selected = fs::canonicalize(selected)
+            .map_err(|e| format!("无法读取归档文件 {selected}：{e}"))?;
+        if !selected.is_file() {
+            return Err(format!("归档文件不存在：{}", selected.display()));
         }
-        .map_err(|e| format!("转换 ZIP 修改时间失败：{e}"))?;
-        let options = SimpleFileOptions::default()
-            .compression_method(CompressionMethod::Deflated)
-            .large_file(metadata.len() >= u32::MAX as u64)
-            .last_modified_time(zip_time);
-        if entry.file_type().is_dir() {
-            zip.add_directory(format!("{name}/"), options)
-                .map_err(|e| format!("写入 ZIP 失败：{e}"))?;
-        } else if entry.file_type().is_file() {
-            zip.start_file(name, options)
-                .map_err(|e| format!("写入 ZIP 失败：{e}"))?;
-            let mut file = File::open(entry.path())
-                .map_err(|e| format!("无法读取文件 {}：{e}", entry.path().display()))?;
-            std::io::copy(&mut file, &mut zip).map_err(|e| format!("归档文件失败：{e}"))?;
-        }
+        let relative = source
+            .as_ref()
+            .and_then(|source| selected.strip_prefix(source).ok())
+            .map(|relative| relative.to_string_lossy().replace('\\', "/"));
+        let name = match relative {
+            // A file selected from the source folder is already included by the folder walk.
+            Some(name) if names.contains(&name) => continue,
+            Some(name) => name,
+            None => {
+                let base = selected
+                    .file_name()
+                    .map(|name| name.to_string_lossy().into_owned())
+                    .unwrap_or_else(|| "file".into());
+                unique_zip_name(&base, &names)
+            }
+        };
+        let metadata = fs::metadata(&selected).map_err(|e| format!("读取文件属性失败：{e}"))?;
+        add_zip_path(&mut zip, &selected, &name, &metadata)?;
+        names.insert(name);
     }
 
     let temp = zip.finish().map_err(|e| format!("完成 ZIP 失败：{e}"))?;
     validate_archive(temp.path())?;
     let size_bytes = temp.as_file().metadata().map_err(|e| e.to_string())?.len();
     if task.retention_bytes() > 0 && size_bytes > task.retention_bytes() {
+        if task.retention_policy == RetentionPolicy::Pause {
+            return Ok(ArchiveWrite::limit(LimitWarning::size(
+                task,
+                size_bytes,
+                true,
+            )));
+        }
         return Err(format!(
             "单份归档已超过 {} MiB 的容量上限",
             task.retention_size_mib
         ));
     }
+    if task.retention_policy == RetentionPolicy::Pause
+        && task.retention_bytes() > 0
+        && current_bytes + size_bytes > task.retention_bytes()
+    {
+        return Ok(ArchiveWrite::limit(LimitWarning::size(
+            task,
+            current_bytes + size_bytes,
+            true,
+        )));
+    }
     let temp = temp
         .persist_noclobber(&destination)
         .map_err(|e| format!("保存 ZIP 失败：{}", e.error))?;
     drop(temp);
-    let cleanup_error = prune_archives(&task_dir, &destination, task)
-        .err()
-        .map(|e| format!("归档已保存，但清理旧归档失败：{e}"));
+    let cleanup_error = if task.retention_policy == RetentionPolicy::Overwrite {
+        prune_archives(&task_dir, &destination, task)
+            .err()
+            .map(|e| format!("归档已保存，但清理旧归档失败：{e}"))
+    } else {
+        None
+    };
+    let (final_count, final_bytes) = if task.retention_policy == RetentionPolicy::Overwrite {
+        let archives = managed_archives(&task_dir)
+            .map_err(|e| format!("归档已保存，但读取归档统计失败：{e}"))?;
+        (
+            archives.len(),
+            archives.iter().map(|(_, _, size)| *size).sum::<u64>(),
+        )
+    } else {
+        (current_count + 1, current_bytes + size_bytes)
+    };
+    let paused = task.retention_policy == RetentionPolicy::Pause;
+    let limit_warning = if final_count >= task.retention_count as usize {
+        Some(LimitWarning::count(task, final_count, paused))
+    } else if task.retention_bytes() > 0 && final_bytes >= task.retention_bytes() {
+        Some(LimitWarning::size(task, final_bytes, paused))
+    } else {
+        None
+    };
 
-    Ok((
-        ArchiveRecord {
+    Ok(ArchiveWrite {
+        record: Some(ArchiveRecord {
             id: Uuid::new_v4().to_string(),
             task_id: task.id.clone(),
             task_name: task.name.clone(),
             path: destination.to_string_lossy().into_owned(),
             created_at: Utc::now(),
             size_bytes,
-        },
+        }),
         cleanup_error,
-    ))
+        limit_warning,
+    })
 }
 
 fn validate_archive(path: &Path) -> Result<(), String> {
@@ -928,25 +1300,8 @@ fn validate_archive(path: &Path) -> Result<(), String> {
 }
 
 fn prune_archives(directory: &Path, newest: &Path, task: &ArchiveTask) -> std::io::Result<()> {
-    let mut archives = Vec::new();
-    let mut total = 0_u64;
-    for entry in fs::read_dir(directory)? {
-        let entry = entry?;
-        let name = entry.file_name();
-        let managed = name
-            .to_str()
-            .and_then(|s| s.strip_suffix(".zip"))
-            .is_some_and(|s| {
-                chrono::NaiveDateTime::parse_from_str(s, "%Y%m%d-%H%M%S-%3f").is_ok()
-                    || chrono::NaiveDateTime::parse_from_str(s, "%Y%m%d-%H%M%S").is_ok()
-            });
-        if managed && entry.file_type()?.is_file() {
-            let size = entry.metadata()?.len();
-            total += size;
-            archives.push((name, entry.path(), size));
-        }
-    }
-    archives.sort_unstable_by(|left, right| left.0.cmp(&right.0));
+    let archives = managed_archives(directory)?;
+    let mut total: u64 = archives.iter().map(|(_, _, size)| *size).sum();
     let mut count = archives.len();
     for (_, path, size) in archives {
         if count <= task.retention_count as usize
@@ -1033,6 +1388,7 @@ pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
+        .plugin(tauri_plugin_notification::init())
         .plugin(
             tauri_plugin_autostart::Builder::new()
                 .app_name("GameSave Archiver")
@@ -1152,6 +1508,7 @@ pub fn run() {
             save_task,
             save_task_with_archive_directory,
             set_task_enabled,
+            dismiss_limit_warning,
             delete_task,
             archive_now,
             open_archive,
@@ -1178,6 +1535,9 @@ mod tests {
         .unwrap();
         assert_eq!(task.interval(), Duration::from_secs(900));
         assert_eq!(task.retention_bytes(), 0);
+        assert_eq!(task.retention_policy, RetentionPolicy::Overwrite);
+        assert!(task.source_files.is_empty());
+        assert!(task.limit_warning.is_none());
     }
 
     #[test]
@@ -1196,6 +1556,7 @@ mod tests {
             interval_unit: IntervalUnit::Minutes,
             retention_count: 20,
             retention_size_mib: 1024,
+            retention_policy: RetentionPolicy::Overwrite,
         };
         let mut selected = ArchiveDefaults {
             archive_dir: "E:\\selected".into(),
@@ -1203,6 +1564,7 @@ mod tests {
             interval_unit: IntervalUnit::Hours,
             retention_count: 8,
             retention_size_mib: 4096,
+            retention_policy: RetentionPolicy::Pause,
         };
         let mut data = AppData {
             archive_defaults: defaults,
@@ -1217,6 +1579,7 @@ mod tests {
             id: "task-a".into(),
             name: "Example".into(),
             source_dir: String::new(),
+            source_files: Vec::new(),
             archive_dir: String::new(),
             follow_global: true,
             preset_id: Some("preset-a".into()),
@@ -1224,16 +1587,19 @@ mod tests {
             interval_unit: IntervalUnit::Seconds,
             retention_count: 1,
             retention_size_mib: 1,
+            retention_policy: RetentionPolicy::Overwrite,
             game_exe: None,
             enabled: false,
             last_archive: None,
             last_error: None,
+            limit_warning: None,
         };
         let effective = task.clone().with_defaults(&data);
         assert_eq!(effective.archive_dir, "E:\\selected");
         assert_eq!(effective.interval(), Duration::from_secs(10_800));
         assert_eq!(effective.retention_count, 8);
         assert_eq!(effective.retention_bytes(), 4096 * 1024 * 1024);
+        assert_eq!(effective.retention_policy, RetentionPolicy::Pause);
 
         selected.interval_value = 4;
         data.archive_presets[0].defaults = selected;
@@ -1270,6 +1636,7 @@ mod tests {
             id: "test".into(),
             name: "Test".into(),
             source_dir: source.to_string_lossy().into_owned(),
+            source_files: Vec::new(),
             archive_dir: target.to_string_lossy().into_owned(),
             follow_global: false,
             preset_id: None,
@@ -1277,13 +1644,17 @@ mod tests {
             interval_unit: IntervalUnit::Seconds,
             retention_count: 2,
             retention_size_mib: 1,
+            retention_policy: RetentionPolicy::Overwrite,
             game_exe: None,
             enabled: false,
             last_archive: None,
             last_error: None,
+            limit_warning: None,
         };
-        let (record, cleanup_error) = write_archive(&task).unwrap();
-        assert!(cleanup_error.is_none());
+        let outcome = write_archive(&task).unwrap();
+        assert!(outcome.cleanup_error.is_none());
+        assert!(outcome.limit_warning.is_none());
+        let record = outcome.record.unwrap();
         assert!(!count_victim.exists());
         assert!(!size_victim.exists());
         assert!(unrelated.exists());
@@ -1310,5 +1681,154 @@ mod tests {
                 local.second() as u8
             )
         );
+    }
+
+    #[test]
+    fn overwrite_policy_warns_when_a_limit_is_reached_but_keeps_archiving() {
+        let fixture = tempfile::tempdir().unwrap();
+        let source = fixture.path().join("source");
+        let target = fixture.path().join("target");
+        fs::create_dir(&source).unwrap();
+        fs::write(source.join("save.dat"), b"save").unwrap();
+        let task = ArchiveTask {
+            id: "overwrite-test".into(),
+            name: "OverwriteTest".into(),
+            source_dir: source.to_string_lossy().into_owned(),
+            source_files: Vec::new(),
+            archive_dir: target.to_string_lossy().into_owned(),
+            follow_global: false,
+            preset_id: None,
+            interval_value: 1,
+            interval_unit: IntervalUnit::Seconds,
+            retention_count: 1,
+            retention_size_mib: 0,
+            retention_policy: RetentionPolicy::Overwrite,
+            game_exe: None,
+            enabled: true,
+            last_archive: None,
+            last_error: None,
+            limit_warning: None,
+        };
+
+        let first = write_archive(&task).unwrap();
+        let warning = first.limit_warning.expect("first limit warning");
+        assert!(matches!(warning.kind, LimitKind::Count));
+        assert!(!warning.paused);
+        assert_eq!((warning.current, warning.limit), (1, 1));
+        assert!(first.record.is_some());
+
+        thread::sleep(Duration::from_millis(5));
+        let second = write_archive(&task).unwrap();
+        assert!(second.record.is_some());
+        let warning = second.limit_warning.expect("second limit warning");
+        assert!(!warning.paused);
+        assert_eq!((warning.current, warning.limit), (1, 1));
+        let task_dir = target.join("OverwriteTest");
+        assert_eq!(managed_archives(&task_dir).unwrap().len(), 1);
+    }
+
+    #[test]
+    fn pause_policy_stops_archiving_at_the_count_limit() {
+        let fixture = tempfile::tempdir().unwrap();
+        let source = fixture.path().join("source");
+        let target = fixture.path().join("target");
+        fs::create_dir(&source).unwrap();
+        fs::write(source.join("save.dat"), b"save").unwrap();
+        let task = ArchiveTask {
+            id: "pause-test".into(),
+            name: "PauseTest".into(),
+            source_dir: source.to_string_lossy().into_owned(),
+            source_files: Vec::new(),
+            archive_dir: target.to_string_lossy().into_owned(),
+            follow_global: false,
+            preset_id: None,
+            interval_value: 1,
+            interval_unit: IntervalUnit::Seconds,
+            retention_count: 1,
+            retention_size_mib: 0,
+            retention_policy: RetentionPolicy::Pause,
+            game_exe: None,
+            enabled: true,
+            last_archive: None,
+            last_error: None,
+            limit_warning: None,
+        };
+
+        let first = write_archive(&task).unwrap();
+        assert!(first.record.is_some());
+        let warning = first.limit_warning.unwrap();
+        assert!(matches!(warning.kind, LimitKind::Count));
+        assert!(warning.paused);
+        assert_eq!((warning.current, warning.limit), (1, 1));
+
+        let second = write_archive(&task).unwrap();
+        assert!(second.record.is_none());
+        assert!(second.limit_warning.is_some());
+        let task_dir = target.join("PauseTest");
+        assert_eq!(managed_archives(&task_dir).unwrap().len(), 1);
+    }
+
+    #[test]
+    fn selected_files_archive_alongside_a_folder_or_on_their_own() {
+        let fixture = tempfile::tempdir().unwrap();
+        let source = fixture.path().join("source");
+        let outside = fixture.path().join("outside");
+        let target = fixture.path().join("target");
+        fs::create_dir(&source).unwrap();
+        fs::create_dir(&outside).unwrap();
+        let save = source.join("save.dat");
+        let extra = outside.join("extra.cfg");
+        fs::write(&save, b"save").unwrap();
+        fs::write(&extra, b"extra").unwrap();
+        let task = ArchiveTask {
+            id: "files-test".into(),
+            name: "FilesTest".into(),
+            source_dir: source.to_string_lossy().into_owned(),
+            source_files: vec![
+                save.to_string_lossy().into_owned(),
+                extra.to_string_lossy().into_owned(),
+            ],
+            archive_dir: target.to_string_lossy().into_owned(),
+            follow_global: false,
+            preset_id: None,
+            interval_value: 1,
+            interval_unit: IntervalUnit::Seconds,
+            retention_count: 10,
+            retention_size_mib: 0,
+            retention_policy: RetentionPolicy::Overwrite,
+            game_exe: None,
+            enabled: false,
+            last_archive: None,
+            last_error: None,
+            limit_warning: None,
+        };
+        let record = write_archive(&task).unwrap().record.unwrap();
+        let zip = ZipArchive::new(File::open(record.path).unwrap()).unwrap();
+        let names: Vec<_> = zip.file_names().map(str::to_string).collect();
+        assert_eq!(names.iter().filter(|name| *name == "save.dat").count(), 1);
+        assert!(names.iter().any(|name| name == "extra.cfg"));
+
+        let files_only = ArchiveTask {
+            id: "files-only".into(),
+            name: "FilesOnly".into(),
+            source_dir: String::new(),
+            source_files: vec![extra.to_string_lossy().into_owned()],
+            archive_dir: target.to_string_lossy().into_owned(),
+            follow_global: false,
+            preset_id: None,
+            interval_value: 1,
+            interval_unit: IntervalUnit::Seconds,
+            retention_count: 10,
+            retention_size_mib: 0,
+            retention_policy: RetentionPolicy::Overwrite,
+            game_exe: None,
+            enabled: false,
+            last_archive: None,
+            last_error: None,
+            limit_warning: None,
+        };
+        let record = write_archive(&files_only).unwrap().record.unwrap();
+        let zip = ZipArchive::new(File::open(record.path).unwrap()).unwrap();
+        assert!(zip.file_names().any(|name| name == "extra.cfg"));
     }
 }

@@ -1,6 +1,6 @@
 [package]
 name = "gamesave_archiver"
-version = "0.4.1"
+version = "0.5.0"
 description = "Scheduled game save archiver for Windows"
 authors = ["Tangerine"]
 edition = "2024"
@@ -23,6 +23,7 @@ tauri-plugin-opener = "2"
 tauri-plugin-dialog = "2"
 tauri-plugin-autostart = "2"
 tauri-plugin-single-instance = "2"
+tauri-plugin-notification = "2"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 chrono = { version = "0.4", features = ["serde"] }
@@ -31,6 +32,11 @@ walkdir = "2"
 uuid = { version = "1", features = ["v4", "serde"] }
 zip = { version = "2", default-features = false, features = ["deflate"] }
 tempfile = "3"
+
+[target.'cfg(windows)'.dependencies]
+# Portable builds have no Start Menu registration, so the app identifier used by
+# the notification plugin may be unavailable. Keep a direct toast fallback.
+tauri-winrt-notification = "0.8"
 
 
 # Read the optimization guideline for more details: https://tauri.app/concept/size/#cargo-configuration

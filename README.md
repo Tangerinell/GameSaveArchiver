@@ -7,10 +7,12 @@ GameSave Archiver is a lightweight Windows desktop app for automatically backing
 ## Features
 
 - Create separate backup tasks for multiple save folders.
+- Archive an entire save folder, selected individual files, or both in one task.
 - Schedule backups every few seconds, minutes, or hours.
 - Optionally monitor a selected game executable and archive when it starts, periodically while it runs, and once more when it exits.
 - Choose a destination folder for each task or reuse named archive presets.
-- Limit retained archives by both count and total size.
+- Limit retained archives by both count and total size, and choose whether reaching a limit overwrites the oldest archive or pauses the task.
+- Show a persistent home-page warning and a Windows notification when a task reaches its limit, including a warning that older archives will be overwritten if nothing is done.
 - Validate each ZIP before keeping it and preserve source file modification times.
 - Keep running in the Windows notification area, with optional silent startup at sign-in.
 - Browse history by task and choose whether deleting history also deletes its ZIP files.
@@ -27,9 +29,9 @@ Keep the extracted folder in a stable location if startup at sign-in is enabled.
 ## Getting started
 
 1. Select **New task** and enter a task name.
-2. Choose the folder that contains the game's save files.
+2. Choose the folder that contains the game's save files, or add individual files with **Select files**. A task can archive a folder, selected files, or both.
 3. Choose a named preset or leave **Follow global settings** turned off to configure this task independently.
-4. Set the backup interval and retention limits.
+4. Set the backup interval, retention limits, and what happens when a limit is reached.
 5. Optionally select the game's `.exe` to enable process monitoring.
 6. Save the task, then select **Enable automatic** or **Enable schedule**.
 
@@ -43,7 +45,9 @@ On first launch the archive folder defaults to the `archived` folder beside `Gam
 
 Each task writes archives to a folder named after the task inside its selected archive directory. If that folder name is already owned by another task, a numbered folder is used.
 
-Archives are timestamped ZIP files. A new archive is validated before it is retained. Cleanup then removes the oldest managed ZIP files until both the configured count and total-size limits are met. Set the size limit to `0` to disable it. ZIP files created by other tools are left alone.
+Archives are timestamped ZIP files. A new archive is validated before it is retained. Set the size limit to `0` to disable it. ZIP files created by other tools are left alone.
+
+For **When a limit is reached**, the default **Overwrite the oldest archive and continue** behavior removes the oldest managed ZIP files until both the configured count and total-size limits are met. Reaching either limit still raises a persistent warning on the home page and a Windows notification explaining that the oldest archives will be overwritten if nothing is done. Choose **Pause the task and warn** instead to keep every existing archive: the task stops before creating an archive that would exceed either limit, is paused, and raises the same warning and notification. Clean up old archives or raise the limits before enabling the task again.
 
 ## History
 
