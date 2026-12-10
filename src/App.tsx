@@ -8,6 +8,7 @@ import {
   ArrowLeft,
   Archive,
   ArrowDownToLine,
+  BellOff,
   Check,
   Clock3,
   ChevronDown,
@@ -67,6 +68,8 @@ type Task = {
   retentionPolicy: RetentionPolicy;
   gameExe: string | null;
   enabled: boolean;
+  muteCountLimitWarnings: boolean;
+  muteSizeLimitWarnings: boolean;
   lastArchive: string | null;
   lastError: string | null;
   limitWarning: LimitWarning | null;
@@ -132,6 +135,8 @@ const blankDraft = (defaults: ArchiveDefaults): Draft => ({
   sourceFiles: [],
   gameExe: null,
   enabled: false,
+  muteCountLimitWarnings: false,
+  muteSizeLimitWarnings: false,
 });
 
 const sectionTitles = {
@@ -512,6 +517,11 @@ function App() {
   const [draft, setDraft] = useState<Draft | null>(null);
   const [busyId, setBusyId] = useState<string | null>(null);
   const [taskErrors, setTaskErrors] = useState<Record<string, string>>({});
+  const [taskErrorNotice, setTaskErrorNotice] = useState<{
+    taskId: string;
+    taskName: string;
+    message: string;
+  } | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [visibleHistory, setVisibleHistory] = useState(100);
@@ -868,6 +878,7 @@ function App() {
   async function archiveNow(task: Task) {
     setBusyId(task.id);
     setError("");
+    setTaskErrorNotice(null);
     try {
       await invoke("archive_now", { id: task.id });
       setTaskErrors((current) => {
@@ -877,14 +888,24 @@ function App() {
       });
       await refresh();
     } catch (cause) {
+      const message = String(cause);
       setTaskErrors((current) => ({
         ...current,
-        [task.id]: String(cause),
+        [task.id]: message,
       }));
+      setTaskErrorNotice({
+        taskId: task.id,
+        taskName: task.name,
+        message,
+      });
       await refresh();
     } finally {
       setBusyId(null);
     }
+  }
+
+  async function muteLimitWarning(taskId: string, kind: "count" | "size") {
+    await run(() => invoke("mute_limit_warning", { id: taskId, kind }));
   }
 
   async function clearHistory(taskId?: string) {
@@ -1073,6 +1094,23 @@ function App() {
             </div>
           )}
 
+          {activeSection === "tasks" && taskErrorNotice && (
+            <div className="error-banner task-error-banner" role="alert">
+              <span>
+                {t("任务“{name}”归档失败：{error}", {
+                  name: taskErrorNotice.taskName,
+                  error: taskErrorNotice.message,
+                })}
+              </span>
+              <button
+                onClick={() => setTaskErrorNotice(null)}
+                aria-label={t("关闭")}
+              >
+                <X size={16} />
+              </button>
+            </div>
+          )}
+
           {activeSection === "tasks" &&
             limitTasks.map((task) => (
               <section
@@ -1108,14 +1146,26 @@ function App() {
                         )}
                   </span>
                 </div>
-                <button
-                  type="button"
-                  className="limit-alert-confirm"
-                  onClick={() => void dismissLimitWarning(task.id)}
-                >
-                  <Check size={15} />
-                  {t("我已确认")}
-                </button>
+                <div className="limit-alert-actions">
+                  <button
+                    type="button"
+                    className="limit-alert-mute"
+                    onClick={() =>
+                      task.limitWarning &&
+                      void muteLimitWarning(task.id, task.limitWarning.kind)
+                    }
+                  >
+                    {t("不再提醒")}
+                  </button>
+                  <button
+                    type="button"
+                    className="limit-alert-confirm"
+                    onClick={() => void dismissLimitWarning(task.id)}
+                  >
+                    <Check size={15} />
+                    {t("我已确认")}
+                  </button>
+                </div>
               </section>
             ))}
 
@@ -1308,6 +1358,18 @@ function App() {
                               })}
                             </span>
                           )}
+                          {task.muteCountLimitWarnings && (
+                            <span className="task-muted">
+                              <BellOff size={13} />
+                              {t("份数提醒已关闭")}
+                            </span>
+                          )}
+                          {task.muteSizeLimitWarnings && (
+                            <span className="task-muted">
+                              <BellOff size={13} />
+                              {t("容量提醒已关闭")}
+                            </span>
+                          )}
                           {task.followGlobal && (
                             <span>
                               {data.archivePresets.find(
@@ -1392,6 +1454,10 @@ function App() {
                               retentionPolicy: task.retentionPolicy,
                               gameExe: task.gameExe,
                               enabled: task.enabled,
+                              muteCountLimitWarnings:
+                                task.muteCountLimitWarnings,
+                              muteSizeLimitWarnings:
+                                task.muteSizeLimitWarnings,
                             })
                           }
                         >
@@ -1996,6 +2062,32 @@ function App() {
                 t={t}
               />
             </fieldset>
+            <label className="field-label follow-global">
+              <input
+                type="checkbox"
+                checked={!draft.muteCountLimitWarnings}
+                onChange={(event) =>
+                  setDraft({
+                    ...draft,
+                    muteCountLimitWarnings: !event.target.checked,
+                  })
+                }
+              />
+              {t("份数达到上限时提醒")}
+            </label>
+            <label className="field-label follow-global">
+              <input
+                type="checkbox"
+                checked={!draft.muteSizeLimitWarnings}
+                onChange={(event) =>
+                  setDraft({
+                    ...draft,
+                    muteSizeLimitWarnings: !event.target.checked,
+                  })
+                }
+              />
+              {t("容量达到上限时提醒")}
+            </label>
             <label className="field-label">
               {t("跟随游戏启动（可选）")}
               <div className="path-input">

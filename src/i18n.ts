@@ -78,6 +78,13 @@ const english: Record<string, string> = {
   "任务仍在继续归档；如不处理，最早期的存档会被自动删除。清理旧归档或调高上限后，可继续保留更多存档。":
     "The task is still archiving. If you do nothing, the oldest archives will be deleted automatically. Clean up old archives or raise the limits to keep more.",
   "我已确认": "Got it",
+  "不再提醒": "Don't remind again",
+  "份数达到上限时提醒": "Warn at the count limit",
+  "容量达到上限时提醒": "Warn at the size limit",
+  "份数提醒已关闭": "Count warnings off",
+  "容量提醒已关闭": "Size warnings off",
+  "任务“{name}”归档失败：{error}":
+    "Task \"{name}\" archiving failed: {error}",
   "任务“{name}”：{message}": "Task \"{name}\": {message}",
   "已达到归档份数上限（{limit} 份），任务已自动暂停。":
     "Archive count limit reached ({limit}). The task was paused automatically.",

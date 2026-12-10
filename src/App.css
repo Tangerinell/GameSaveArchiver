@@ -626,6 +626,18 @@ button {
 .task-meta svg {
   color: #aaa5c4;
 }
+.task-meta .task-muted {
+  color: #b07a2a;
+}
+.task-meta .task-muted svg {
+  color: #c08a38;
+}
+:root[data-theme="dark"] .task-meta .task-muted {
+  color: #e0b46a;
+}
+:root[data-theme="dark"] .task-meta .task-muted svg {
+  color: #d7a95e;
+}
 .task-error {
   margin-top: 8px;
   color: #c15d63;
@@ -644,11 +656,11 @@ button {
   gap: 12px;
   padding: 14px 15px;
   margin-bottom: 16px;
-  border: 1px solid #f1c7a8;
-  border-left: 4px solid #e08a38;
+  border: 1px solid #f0c7c5;
+  border-left: 4px solid #d25550;
   border-radius: 11px;
-  background: linear-gradient(135deg, #fff8ef, #fff3e2);
-  box-shadow: 0 6px 18px #c77b2914;
+  background: linear-gradient(135deg, #fff7f6, #fff1ef);
+  box-shadow: 0 6px 18px #b84a4414;
 }
 .limit-alert-icon {
   width: 38px;
@@ -657,8 +669,8 @@ button {
   display: grid;
   place-items: center;
   border-radius: 10px;
-  background: #ffe5c7;
-  color: #c9741f;
+  background: #ffe3e1;
+  color: #c34b46;
 }
 .limit-alert-body {
   flex: 1;
@@ -668,14 +680,35 @@ button {
   display: block;
   font-size: 12px;
   line-height: 1.55;
-  color: #8a4d12;
+  color: #8f3c38;
 }
 .limit-alert-body span {
   display: block;
   margin-top: 4px;
   font-size: 10px;
   line-height: 1.65;
-  color: #9a6a34;
+  color: #9c625e;
+}
+.limit-alert-actions {
+  flex: none;
+  align-self: center;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+.limit-alert-mute {
+  height: 32px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: #8d6663;
+  font-size: 10px;
+  white-space: nowrap;
+}
+.limit-alert-mute:hover {
+  background: #fff0ef;
+  color: #8f3c38;
 }
 .limit-alert-confirm {
   flex: none;
@@ -685,17 +718,17 @@ button {
   align-items: center;
   gap: 6px;
   padding: 0 12px;
-  border: 1px solid #e5b273;
+  border: 1px solid #e8b4b1;
   border-radius: 8px;
   background: #fff;
-  color: #a85f15;
+  color: #a24641;
   font-size: 10px;
   font-weight: 700;
   white-space: nowrap;
 }
 .limit-alert-confirm:hover {
-  background: #fff7ec;
-  border-color: #d99b4c;
+  background: #fff5f4;
+  border-color: #d98884;
 }
 .source-files-field {
   margin-bottom: 13px;
@@ -1880,34 +1913,43 @@ button {
 }
 
 :root[data-theme="dark"] .limit-alert {
-  background: #33291d;
-  border-color: #5a4229;
-  border-left-color: #d9934b;
+  background: #362423;
+  border-color: #5c3835;
+  border-left-color: #d06a64;
   box-shadow: 0 6px 18px #00000033;
 }
 
 :root[data-theme="dark"] .limit-alert-icon {
-  background: #46331d;
-  color: #f0b468;
+  background: #4a2d2a;
+  color: #f0a09a;
 }
 
 :root[data-theme="dark"] .limit-alert-body strong {
-  color: #f2c68b;
+  color: #f2b4ae;
 }
 
 :root[data-theme="dark"] .limit-alert-body span {
-  color: #c9a979;
+  color: #cfa09b;
+}
+
+:root[data-theme="dark"] .limit-alert-mute {
+  color: #c9a09c;
+}
+
+:root[data-theme="dark"] .limit-alert-mute:hover {
+  background: #4a2f2c;
+  color: #f0b4ae;
 }
 
 :root[data-theme="dark"] .limit-alert-confirm {
-  background: #3f3222;
-  border-color: #655034;
-  color: #f0c487;
+  background: #3f2927;
+  border-color: #6d403c;
+  color: #f0b4ae;
 }
 
 :root[data-theme="dark"] .limit-alert-confirm:hover {
-  background: #4a3b28;
-  border-color: #82663f;
+  background: #4a302d;
+  border-color: #8d4d48;
 }
 
 :root[data-theme="dark"] .source-file-list li {

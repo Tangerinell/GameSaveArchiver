@@ -12,7 +12,7 @@ GameSave Archiver is a lightweight Windows desktop app for automatically backing
 - Optionally monitor a selected game executable and archive when it starts, periodically while it runs, and once more when it exits.
 - Choose a destination folder for each task or reuse named archive presets.
 - Limit retained archives by both count and total size, and choose whether reaching a limit overwrites the oldest archive or pauses the task.
-- Show a persistent home-page warning and a Windows notification when a task reaches its limit, including a warning that older archives will be overwritten if nothing is done.
+- Show a persistent home-page warning and a Windows notification when a task reaches its limit, including a warning that older archives will be overwritten if nothing is done. Count and size reminders can be muted independently per task.
 - Send Windows notifications under the GameSave Archiver name. The app creates a Start Menu shortcut with its AppUserModelID on first run.
 - Validate each ZIP before keeping it and preserve source file modification times.
 - Keep running in the Windows notification area, with optional silent startup at sign-in.

@@ -20,7 +20,6 @@ use tauri::{
     tray::{MouseButton, TrayIconBuilder, TrayIconEvent},
 };
 use tauri_plugin_autostart::ManagerExt as AutostartManagerExt;
-use tauri_plugin_notification::NotificationExt;
 use tauri_plugin_opener::OpenerExt;
 use tempfile::NamedTempFile;
 use uuid::Uuid;
@@ -177,6 +176,10 @@ struct ArchiveTask {
     game_exe: Option<String>,
     enabled: bool,
     #[serde(default)]
+    mute_count_limit_warnings: bool,
+    #[serde(default)]
+    mute_size_limit_warnings: bool,
+    #[serde(default)]
     last_archive: Option<DateTime<Utc>>,
     #[serde(default)]
     last_error: Option<String>,
@@ -222,6 +225,13 @@ impl ArchiveTask {
 
     fn retention_bytes(&self) -> u64 {
         u64::from(self.retention_size_mib) * 1024 * 1024
+    }
+
+    fn mutes_limit_warning(&self, kind: LimitKind) -> bool {
+        match kind {
+            LimitKind::Count => self.mute_count_limit_warnings,
+            LimitKind::Size => self.mute_size_limit_warnings,
+        }
     }
 }
 
@@ -657,6 +667,13 @@ fn save_task_inner(
         task.last_archive = existing.last_archive;
         task.last_error.clone_from(&existing.last_error);
         task.limit_warning.clone_from(&existing.limit_warning);
+        if task
+            .limit_warning
+            .as_ref()
+            .is_some_and(|warning| task.mutes_limit_warning(warning.kind))
+        {
+            task.limit_warning = None;
+        }
         *existing = task;
     } else {
         updated.tasks.push(task);
@@ -708,6 +725,36 @@ fn dismiss_limit_warning(id: String, state: State<'_, AppState>) -> Result<(), S
         .find(|task| task.id == id)
         .ok_or_else(|| msg!("找不到该任务", "Task not found"))?;
     task.limit_warning = None;
+    drop(data);
+    state.save()
+}
+
+#[tauri::command]
+fn mute_limit_warning(
+    id: String,
+    kind: LimitKind,
+    state: State<'_, AppState>,
+) -> Result<(), String> {
+    let mut data = state
+        .data
+        .lock()
+        .map_err(|_| msg!("配置锁定失败", "Configuration lock failed"))?;
+    let task = data
+        .tasks
+        .iter_mut()
+        .find(|task| task.id == id)
+        .ok_or_else(|| msg!("找不到该任务", "Task not found"))?;
+    match kind {
+        LimitKind::Count => task.mute_count_limit_warnings = true,
+        LimitKind::Size => task.mute_size_limit_warnings = true,
+    }
+    if task
+        .limit_warning
+        .as_ref()
+        .is_some_and(|warning| warning.kind == kind)
+    {
+        task.limit_warning = None;
+    }
     drop(data);
     state.save()
 }
@@ -997,38 +1044,35 @@ fn register_notification_identity(app_id: &str, product_name: &str) -> Result<()
 }
 
 fn send_limit_notification(app: &AppHandle, task: &ArchiveTask, warning: &LimitWarning) {
-    let title = format!("GameSave Archiver · {}", task.name);
-    let body = if warning.paused {
-        msg!(
-            "{} 请清理旧归档、调整上限，或改为覆盖最早的归档后重新启用。",
-            "{} Clean up old archives, raise the limits, or switch to overwriting the oldest archive before re-enabling the task.",
-            warning.message
-        )
-    } else {
-        msg!(
-            "{} 任务仍在继续归档。如需保留，请清理旧归档或调高上限。",
-            "{} The task is still archiving. Clean up old archives or raise the limits to keep them.",
-            warning.message
-        )
-    };
-    let shown = app
-        .notification()
-        .builder()
-        .title(&title)
-        .body(&body)
-        .show();
     #[cfg(windows)]
-    if shown.is_err() {
-        // Keep the application identity even if the plugin cannot create its
-        // notifier; never fall back to the PowerShell sender.
+    {
         use tauri_winrt_notification::Toast;
-        let _ = Toast::new(app.config().identifier.as_str())
+        let title = format!("GameSave Archiver · {}", task.name);
+        let body = if warning.paused {
+            msg!(
+                "{} 请清理旧归档、调整上限，或改为覆盖最早的归档后重新启用。",
+                "{} Clean up old archives, raise the limits, or switch to overwriting the oldest archive before re-enabling the task.",
+                warning.message
+            )
+        } else {
+            msg!(
+                "{} 任务仍在继续归档。如需保留，请清理旧归档或调高上限。",
+                "{} The task is still archiving. Clean up old archives or raise the limits to keep them.",
+                warning.message
+            )
+        };
+        if let Err(error) = Toast::new(app.config().identifier.as_str())
             .title(&title)
             .text1(&body)
-            .show();
+            .show()
+        {
+            eprintln!("Windows notification failed: {error:?}");
+        }
     }
     #[cfg(not(windows))]
-    let _ = shown;
+    {
+        let _ = (app, task, warning);
+    }
 }
 
 fn perform_archive(app: &AppHandle, task_id: &str) -> Result<ArchiveRecord, String> {
@@ -1085,7 +1129,11 @@ fn perform_archive(app: &AppHandle, task_id: &str) -> Result<ArchiveRecord, Stri
                         if warning.paused {
                             saved_task.enabled = false;
                         }
-                        saved_task.limit_warning = Some(warning.clone());
+                        if task.mutes_limit_warning(warning.kind) {
+                            saved_task.limit_warning = None;
+                        } else {
+                            saved_task.limit_warning = Some(warning.clone());
+                        }
                         if outcome.record.is_none() {
                             saved_task.last_error = None;
                         }
@@ -1108,7 +1156,7 @@ fn perform_archive(app: &AppHandle, task_id: &str) -> Result<ArchiveRecord, Stri
                 }
             }
             if let Some(warning) = &outcome.limit_warning {
-                if !had_warning {
+                if !task.mutes_limit_warning(warning.kind) && !had_warning {
                     limit_notification = Some(warning.clone());
                 }
             }
@@ -1732,7 +1780,6 @@ pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
-        .plugin(tauri_plugin_notification::init())
         .plugin(
             tauri_plugin_autostart::Builder::new()
                 .app_name("GameSave Archiver")
@@ -1878,6 +1925,7 @@ pub fn run() {
             save_task_with_archive_directory,
             set_task_enabled,
             dismiss_limit_warning,
+            mute_limit_warning,
             delete_task,
             archive_now,
             open_archive,
@@ -1968,6 +2016,8 @@ mod tests {
             retention_policy: RetentionPolicy::Overwrite,
             game_exe: None,
             enabled: false,
+            mute_count_limit_warnings: false,
+            mute_size_limit_warnings: false,
             last_archive: None,
             last_error: None,
             limit_warning: None,
@@ -2025,6 +2075,8 @@ mod tests {
             retention_policy: RetentionPolicy::Overwrite,
             game_exe: None,
             enabled: false,
+            mute_count_limit_warnings: false,
+            mute_size_limit_warnings: false,
             last_archive: None,
             last_error: None,
             limit_warning: None,
@@ -2083,6 +2135,8 @@ mod tests {
             retention_policy: RetentionPolicy::Overwrite,
             game_exe: None,
             enabled: true,
+            mute_count_limit_warnings: false,
+            mute_size_limit_warnings: false,
             last_archive: None,
             last_error: None,
             limit_warning: None,
@@ -2136,6 +2190,8 @@ mod tests {
             retention_policy: RetentionPolicy::Pause,
             game_exe: None,
             enabled: true,
+            mute_count_limit_warnings: false,
+            mute_size_limit_warnings: false,
             last_archive: None,
             last_error: None,
             limit_warning: None,
@@ -2185,6 +2241,8 @@ mod tests {
             retention_policy: RetentionPolicy::Overwrite,
             game_exe: None,
             enabled: false,
+            mute_count_limit_warnings: false,
+            mute_size_limit_warnings: false,
             last_archive: None,
             last_error: None,
             limit_warning: None,
@@ -2210,6 +2268,8 @@ mod tests {
             retention_policy: RetentionPolicy::Overwrite,
             game_exe: None,
             enabled: false,
+            mute_count_limit_warnings: false,
+            mute_size_limit_warnings: false,
             last_archive: None,
             last_error: None,
             limit_warning: None,
