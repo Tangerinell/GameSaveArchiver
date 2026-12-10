@@ -1168,7 +1168,7 @@ dependencies = [
 
 [[package]]
 name = "gamesave_archiver"
-version = "0.6.0"
+version = "0.6.1"
 dependencies = [
  "chrono",
  "serde",
@@ -1186,6 +1186,7 @@ dependencies = [
  "tempfile",
  "uuid",
  "walkdir",
+ "windows 0.62.2",
  "zip",
 ]
 

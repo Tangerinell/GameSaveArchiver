@@ -13,6 +13,7 @@ GameSave Archiver is a lightweight Windows desktop app for automatically backing
 - Choose a destination folder for each task or reuse named archive presets.
 - Limit retained archives by both count and total size, and choose whether reaching a limit overwrites the oldest archive or pauses the task.
 - Show a persistent home-page warning and a Windows notification when a task reaches its limit, including a warning that older archives will be overwritten if nothing is done.
+- Send Windows notifications under the GameSave Archiver name. The app creates a Start Menu shortcut with its AppUserModelID on first run.
 - Validate each ZIP before keeping it and preserve source file modification times.
 - Keep running in the Windows notification area, with optional silent startup at sign-in.
 - Browse history by task and choose whether deleting history also deletes its ZIP files.
@@ -52,7 +53,7 @@ For **When a limit is reached**, the default **Overwrite the oldest archive and 
 
 ## History
 
-The history page first groups records by task. Each task row has shortcuts that open the save source folder and that task's archive folder. Open a task to browse its backups, open a ZIP with the Windows default app, delete one record, clear that task's history, or clear all history.
+The history page first groups records by task. Each task row has shortcuts that open the save source folder and that task's archive folder. Open a task to browse its backups, open a ZIP with the Windows default app, delete one record, clear that task's history, or clear all history. Records whose ZIP files were removed by retention cleanup are marked as overwritten.
 
 By default, deleting history removes only its record. Change **Settings → Delete archive records** to also delete the corresponding ZIP files. File deletion cannot be undone.
 

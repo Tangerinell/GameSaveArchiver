@@ -141,6 +141,9 @@ const english: Record<string, string> = {
     "Delete this record and its ZIP file? This cannot be undone.",
   "删除这条归档记录？磁盘上的 ZIP 文件会保留。":
     "Delete this archive record? The ZIP file will be kept.",
+  "已被覆盖": "Overwritten",
+  "该归档文件已被后续归档覆盖，此记录仅保留历史信息。":
+    "This ZIP file was replaced by a newer archive; the record is kept for history only.",
   "加载更多记录": "Load more",
   "界面缩放": "Interface scale",
   "调整窗口内文字和控件的整体大小":

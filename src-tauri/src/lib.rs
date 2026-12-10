@@ -234,6 +234,9 @@ struct ArchiveRecord {
     path: String,
     created_at: DateTime<Utc>,
     size_bytes: u64,
+    /// The ZIP was deleted by retention cleanup after this record was created.
+    #[serde(default)]
+    overwritten: bool,
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -915,6 +918,84 @@ fn process_matches(system: &System, exe_path: &str) -> bool {
     })
 }
 
+#[cfg(windows)]
+fn register_notification_identity(app_id: &str, product_name: &str) -> Result<(), String> {
+    use windows::core::{GUID, HSTRING, Interface};
+    use windows::Win32::Foundation::PROPERTYKEY;
+    use windows::Win32::System::Com::{
+        CLSCTX_INPROC_SERVER, COINIT_APARTMENTTHREADED, CoCreateInstance, CoInitializeEx,
+        CoUninitialize, IPersistFile,
+    };
+    use windows::Win32::System::Com::StructuredStorage::PROPVARIANT;
+    use windows::Win32::UI::Shell::PropertiesSystem::IPropertyStore;
+    use windows::Win32::UI::Shell::{IShellLinkW, SetCurrentProcessExplicitAppUserModelID};
+
+    const CLSID_SHELL_LINK: GUID = GUID::from_u128(0x00021401_0000_0000_C000_000000000046);
+    const PKEY_APP_USER_MODEL_ID: PROPERTYKEY = PROPERTYKEY {
+        fmtid: GUID::from_u128(0x9F4C2855_9F79_4B39_A8D0_E1D42DE1D5F3),
+        pid: 5,
+    };
+
+    let app_data =
+        std::env::var_os("APPDATA").ok_or("APPDATA is not available")?;
+    let shortcut_dir = Path::new(&app_data).join("Microsoft/Windows/Start Menu/Programs");
+    fs::create_dir_all(&shortcut_dir)
+        .map_err(|error| format!("Cannot create Start Menu folder: {error}"))?;
+    let shortcut = shortcut_dir.join(format!("{product_name}.lnk"));
+    let exe = std::env::current_exe()
+        .map_err(|error| format!("Cannot resolve executable path: {error}"))?;
+    let exe = exe.to_string_lossy().into_owned();
+    let working_dir = Path::new(&exe)
+        .parent()
+        .map(|path| path.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    let shortcut_path = shortcut.to_string_lossy().into_owned();
+
+    unsafe {
+        let initialized = CoInitializeEx(None, COINIT_APARTMENTTHREADED).is_ok();
+        let result = (|| -> Result<(), String> {
+            SetCurrentProcessExplicitAppUserModelID(&HSTRING::from(app_id))
+                .map_err(|error| format!("Cannot set AppUserModelID: {error}"))?;
+            let link: IShellLinkW = CoCreateInstance(
+                &CLSID_SHELL_LINK,
+                None::<&windows::core::IUnknown>,
+                CLSCTX_INPROC_SERVER,
+            )
+            .map_err(|error| format!("Cannot create ShellLink: {error}"))?;
+            link.SetPath(&HSTRING::from(exe.as_str()))
+                .map_err(|error| format!("Cannot set shortcut target: {error}"))?;
+            link.SetDescription(&HSTRING::from(product_name))
+                .map_err(|error| format!("Cannot set shortcut description: {error}"))?;
+            link.SetIconLocation(&HSTRING::from(exe.as_str()), 0)
+                .map_err(|error| format!("Cannot set shortcut icon: {error}"))?;
+            if !working_dir.is_empty() {
+                let _ = link.SetWorkingDirectory(&HSTRING::from(working_dir.as_str()));
+            }
+            let store: IPropertyStore = link
+                .cast()
+                .map_err(|error| format!("Cannot open shortcut properties: {error}"))?;
+            let value = PROPVARIANT::from(app_id);
+            store
+                .SetValue(&PKEY_APP_USER_MODEL_ID, &value)
+                .map_err(|error| format!("Cannot set AppUserModelID property: {error}"))?;
+            store
+                .Commit()
+                .map_err(|error| format!("Cannot commit shortcut properties: {error}"))?;
+            let persist: IPersistFile = link
+                .cast()
+                .map_err(|error| format!("Cannot save shortcut: {error}"))?;
+            persist
+                .Save(&HSTRING::from(shortcut_path.as_str()), true)
+                .map_err(|error| format!("Cannot save shortcut: {error}"))?;
+            Ok(())
+        })();
+        if initialized {
+            CoUninitialize();
+        }
+        result
+    }
+}
+
 fn send_limit_notification(app: &AppHandle, task: &ArchiveTask, warning: &LimitWarning) {
     let title = format!("GameSave Archiver · {}", task.name);
     let body = if warning.paused {
@@ -938,11 +1019,10 @@ fn send_limit_notification(app: &AppHandle, task: &ArchiveTask, warning: &LimitW
         .show();
     #[cfg(windows)]
     if shown.is_err() {
-        // A portable build is not registered under the app identifier, so the
-        // plugin cannot always create a toast notifier. Fall back to the
-        // well-known PowerShell sender, which needs no installation.
+        // Keep the application identity even if the plugin cannot create its
+        // notifier; never fall back to the PowerShell sender.
         use tauri_winrt_notification::Toast;
-        let _ = Toast::new(Toast::POWERSHELL_APP_ID)
+        let _ = Toast::new(app.config().identifier.as_str())
             .title(&title)
             .text1(&body)
             .show();
@@ -1013,6 +1093,18 @@ fn perform_archive(app: &AppHandle, task_id: &str) -> Result<ArchiveRecord, Stri
                 }
                 if let Some(saved_record) = &outcome.record {
                     data.history.insert(0, saved_record.clone());
+                }
+                let overwritten: Vec<String> = outcome
+                    .overwritten_paths
+                    .iter()
+                    .map(|path| path.to_string_lossy().to_lowercase())
+                    .collect();
+                if !overwritten.is_empty() {
+                    for record in &mut data.history {
+                        if overwritten.contains(&record.path.to_lowercase()) {
+                            record.overwritten = true;
+                        }
+                    }
                 }
             }
             if let Some(warning) = &outcome.limit_warning {
@@ -1193,6 +1285,7 @@ struct ArchiveWrite {
     record: Option<ArchiveRecord>,
     cleanup_error: Option<String>,
     limit_warning: Option<LimitWarning>,
+    overwritten_paths: Vec<PathBuf>,
 }
 
 impl ArchiveWrite {
@@ -1201,6 +1294,7 @@ impl ArchiveWrite {
             record: None,
             cleanup_error: None,
             limit_warning: Some(warning),
+            overwritten_paths: Vec::new(),
         }
     }
 }
@@ -1420,18 +1514,21 @@ fn write_archive(task: &ArchiveTask) -> Result<ArchiveWrite, String> {
         .persist_noclobber(&destination)
         .map_err(|e| msg!("保存 ZIP 失败：{}", "Cannot save ZIP: {}", e.error))?;
     drop(temp);
-    let cleanup_error = if task.retention_policy == RetentionPolicy::Overwrite {
-        prune_archives(&task_dir, &destination, task)
-            .err()
-            .map(|e| {
-                msg!(
-                    "归档已保存，但清理旧归档失败：{e}",
-                    "Archive saved, but cleanup of old archives failed: {e}"
-                )
-            })
-    } else {
-        None
-    };
+    let (cleanup_error, overwritten_paths) =
+        if task.retention_policy == RetentionPolicy::Overwrite {
+            match prune_archives(&task_dir, &destination, task) {
+                Ok(paths) => (None, paths),
+                Err(e) => (
+                    Some(msg!(
+                        "归档已保存，但清理旧归档失败：{e}",
+                        "Archive saved, but cleanup of old archives failed: {e}"
+                    )),
+                    Vec::new(),
+                ),
+            }
+        } else {
+            (None, Vec::new())
+        };
     let (final_count, final_bytes) = if task.retention_policy == RetentionPolicy::Overwrite {
         let archives = managed_archives(&task_dir).map_err(|e| {
             msg!(
@@ -1463,9 +1560,11 @@ fn write_archive(task: &ArchiveTask) -> Result<ArchiveWrite, String> {
             path: destination.to_string_lossy().into_owned(),
             created_at: Utc::now(),
             size_bytes,
+            overwritten: false,
         }),
         cleanup_error,
         limit_warning,
+        overwritten_paths,
     })
 }
 
@@ -1489,10 +1588,15 @@ fn validate_archive(path: &Path) -> Result<(), String> {
     Ok(())
 }
 
-fn prune_archives(directory: &Path, newest: &Path, task: &ArchiveTask) -> std::io::Result<()> {
+fn prune_archives(
+    directory: &Path,
+    newest: &Path,
+    task: &ArchiveTask,
+) -> std::io::Result<Vec<PathBuf>> {
     let archives = managed_archives(directory)?;
     let mut total: u64 = archives.iter().map(|(_, _, size)| *size).sum();
     let mut count = archives.len();
+    let mut removed = Vec::new();
     for (_, path, size) in archives {
         if count <= task.retention_count as usize
             && (task.retention_bytes() == 0 || total <= task.retention_bytes())
@@ -1500,12 +1604,13 @@ fn prune_archives(directory: &Path, newest: &Path, task: &ArchiveTask) -> std::i
             break;
         }
         if path != newest {
-            fs::remove_file(path)?;
+            fs::remove_file(&path)?;
             count -= 1;
             total -= size;
+            removed.push(path);
         }
     }
-    Ok(())
+    Ok(removed)
 }
 
 fn build_tray_menu(app: &AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
@@ -1642,6 +1747,16 @@ pub fn run() {
                 .parent()
                 .map(Path::to_path_buf)
                 .ok_or_else(|| std::io::Error::other("Cannot resolve the executable folder"))?;
+            let app_id = app.config().identifier.clone();
+            let product_name = app
+                .config()
+                .product_name
+                .clone()
+                .unwrap_or_else(|| "GameSave Archiver".into());
+            #[cfg(windows)]
+            if let Err(error) = register_notification_identity(&app_id, &product_name) {
+                eprintln!("Notification identity registration failed: {error}");
+            }
             let config_dir = executable_dir.join("data");
             fs::create_dir_all(&config_dir)?;
             let default_archive_dir = executable_dir.join("archived");
@@ -1979,6 +2094,7 @@ mod tests {
         assert!(!warning.paused);
         assert_eq!((warning.current, warning.limit), (1, 1));
         assert!(first.record.is_some());
+        let first_path = first.record.as_ref().unwrap().path.clone();
 
         thread::sleep(Duration::from_millis(5));
         let second = write_archive(&task).unwrap();
@@ -1986,6 +2102,14 @@ mod tests {
         let warning = second.limit_warning.expect("second limit warning");
         assert!(!warning.paused);
         assert_eq!((warning.current, warning.limit), (1, 1));
+        assert_eq!(
+            second
+                .overwritten_paths
+                .iter()
+                .map(|path| path.to_string_lossy().into_owned())
+                .collect::<Vec<_>>(),
+            vec![first_path]
+        );
         let task_dir = target.join("OverwriteTest");
         assert_eq!(managed_archives(&task_dir).unwrap().len(), 1);
     }

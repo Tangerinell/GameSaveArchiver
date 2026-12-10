@@ -1,6 +1,6 @@
 [package]
 name = "gamesave_archiver"
-version = "0.6.0"
+version = "0.6.1"
 description = "Scheduled game save archiver for Windows"
 authors = ["Tangerine"]
 edition = "2024"
@@ -35,9 +35,16 @@ tempfile = "3"
 sys-locale = "0.3"
 
 [target.'cfg(windows)'.dependencies]
-# Portable builds have no Start Menu registration, so the app identifier used by
-# the notification plugin may be unavailable. Keep a direct toast fallback.
+# Portable builds have no Start Menu registration, so the app registers its own
+# shortcut and AppUserModelID to send notifications under the application name.
 tauri-winrt-notification = "0.8"
+windows = { version = "0.62", features = [
+  "Win32_Foundation",
+  "Win32_System_Com",
+  "Win32_System_Com_StructuredStorage",
+  "Win32_UI_Shell",
+  "Win32_UI_Shell_PropertiesSystem",
+] }
 
 
 # Read the optimization guideline for more details: https://tauri.app/concept/size/#cargo-configuration

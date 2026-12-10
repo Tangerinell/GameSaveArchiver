@@ -79,6 +79,7 @@ type RecordItem = {
   path: string;
   createdAt: string;
   sizeBytes: number;
+  overwritten: boolean;
 };
 
 type DeleteHistoryResult = {
@@ -510,6 +511,7 @@ function App() {
   const t = useMemo(() => translator(data.language), [data.language]);
   const [draft, setDraft] = useState<Draft | null>(null);
   const [busyId, setBusyId] = useState<string | null>(null);
+  const [taskErrors, setTaskErrors] = useState<Record<string, string>>({});
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [visibleHistory, setVisibleHistory] = useState(100);
@@ -865,8 +867,24 @@ function App() {
 
   async function archiveNow(task: Task) {
     setBusyId(task.id);
-    await run(() => invoke("archive_now", { id: task.id }));
-    setBusyId(null);
+    setError("");
+    try {
+      await invoke("archive_now", { id: task.id });
+      setTaskErrors((current) => {
+        const next = { ...current };
+        delete next[task.id];
+        return next;
+      });
+      await refresh();
+    } catch (cause) {
+      setTaskErrors((current) => ({
+        ...current,
+        [task.id]: String(cause),
+      }));
+      await refresh();
+    } finally {
+      setBusyId(null);
+    }
   }
 
   async function clearHistory(taskId?: string) {
@@ -1308,9 +1326,11 @@ function App() {
                               : t("尚无归档")}
                           </span>
                         </div>
-                        {task.lastError && (
+                        {(taskErrors[task.id] || task.lastError) && (
                           <div className="task-error">
-                            {t("最近失败：{error}", { error: task.lastError })}
+                            {t("最近失败：{error}", {
+                              error: taskErrors[task.id] ?? task.lastError ?? "",
+                            })}
                           </div>
                         )}
                       </div>
@@ -1494,7 +1514,19 @@ function App() {
                       <Archive size={18} />
                     </div>
                     <div className="history-info">
-                      <b>{item.taskName}</b>
+                      <div className="history-title">
+                        <b>{item.taskName}</b>
+                        {item.overwritten && (
+                          <span
+                            className="history-overwritten"
+                            title={t(
+                              "该归档文件已被后续归档覆盖，此记录仅保留历史信息。",
+                            )}
+                          >
+                            {t("已被覆盖")}
+                          </span>
+                        )}
+                      </div>
                       <span>{item.path}</span>
                     </div>
                     <div className="history-size">

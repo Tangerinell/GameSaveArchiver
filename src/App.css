@@ -938,6 +938,16 @@ button {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+.history-info .history-title {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+}
+.history-info .history-title b {
+  min-width: 0;
+  font-size: 11px;
+}
 .history-info b {
   font-size: 11px;
 }
@@ -945,6 +955,25 @@ button {
   font-size: 9px;
   color: #a0a2ae;
   margin-top: 4px;
+}
+.history-info .history-overwritten {
+  display: inline-flex;
+  align-items: center;
+  flex: none;
+  margin: 0;
+  padding: 2px 6px;
+  border-radius: 8px;
+  background: #fff1df;
+  color: #a76a1f;
+  font-size: 8px;
+  font-weight: 650;
+  overflow: visible;
+  text-overflow: clip;
+  white-space: nowrap;
+}
+:root[data-theme="dark"] .history-info .history-overwritten {
+  background: #3b2f20;
+  color: #f0bd78;
 }
 .history-size,
 .history-time {
