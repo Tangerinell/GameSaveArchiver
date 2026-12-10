@@ -185,6 +185,15 @@ struct ArchiveTask {
     last_error: Option<String>,
     #[serde(default)]
     limit_warning: Option<LimitWarning>,
+    /// The task is currently at a retention limit and will overwrite archives.
+    #[serde(default)]
+    limit_reached: bool,
+    /// The user dismissed the current limit warning; do not show it again until
+    /// the task drops below the limit or its settings change.
+    #[serde(default)]
+    count_limit_warning_acknowledged: bool,
+    #[serde(default)]
+    size_limit_warning_acknowledged: bool,
 }
 
 #[derive(Clone, Copy, Default, Serialize, Deserialize)]
@@ -232,6 +241,25 @@ impl ArchiveTask {
             LimitKind::Count => self.mute_count_limit_warnings,
             LimitKind::Size => self.mute_size_limit_warnings,
         }
+    }
+
+    fn acknowledges_limit_warning(&self, kind: LimitKind) -> bool {
+        match kind {
+            LimitKind::Count => self.count_limit_warning_acknowledged,
+            LimitKind::Size => self.size_limit_warning_acknowledged,
+        }
+    }
+
+    fn acknowledge_limit_warning(&mut self, kind: LimitKind) {
+        match kind {
+            LimitKind::Count => self.count_limit_warning_acknowledged = true,
+            LimitKind::Size => self.size_limit_warning_acknowledged = true,
+        }
+    }
+
+    fn clear_limit_warning_acknowledgements(&mut self) {
+        self.count_limit_warning_acknowledged = false;
+        self.size_limit_warning_acknowledged = false;
     }
 }
 
@@ -667,6 +695,8 @@ fn save_task_inner(
         task.last_archive = existing.last_archive;
         task.last_error.clone_from(&existing.last_error);
         task.limit_warning.clone_from(&existing.limit_warning);
+        task.limit_reached = existing.limit_reached;
+        task.clear_limit_warning_acknowledgements();
         if task
             .limit_warning
             .as_ref()
@@ -714,7 +744,11 @@ fn set_task_enabled(id: String, enabled: bool, state: State<'_, AppState>) -> Re
 }
 
 #[tauri::command]
-fn dismiss_limit_warning(id: String, state: State<'_, AppState>) -> Result<(), String> {
+fn dismiss_limit_warning(
+    id: String,
+    kind: LimitKind,
+    state: State<'_, AppState>,
+) -> Result<(), String> {
     let mut data = state
         .data
         .lock()
@@ -725,6 +759,7 @@ fn dismiss_limit_warning(id: String, state: State<'_, AppState>) -> Result<(), S
         .find(|task| task.id == id)
         .ok_or_else(|| msg!("找不到该任务", "Task not found"))?;
     task.limit_warning = None;
+    task.acknowledge_limit_warning(kind);
     drop(data);
     state.save()
 }
@@ -755,6 +790,7 @@ fn mute_limit_warning(
     {
         task.limit_warning = None;
     }
+    task.acknowledge_limit_warning(kind);
     drop(data);
     state.save()
 }
@@ -1135,10 +1171,13 @@ fn perform_archive(app: &AppHandle, task_id: &str) -> Result<ArchiveRecord, Stri
                         saved_task.last_error = outcome.cleanup_error.clone();
                     }
                     if let Some(warning) = &outcome.limit_warning {
+                        saved_task.limit_reached = true;
                         if warning.paused {
                             saved_task.enabled = false;
                         }
-                        if task.mutes_limit_warning(warning.kind) {
+                        if task.mutes_limit_warning(warning.kind)
+                            || task.acknowledges_limit_warning(warning.kind)
+                        {
                             saved_task.limit_warning = None;
                         } else {
                             saved_task.limit_warning = Some(warning.clone());
@@ -1146,6 +1185,10 @@ fn perform_archive(app: &AppHandle, task_id: &str) -> Result<ArchiveRecord, Stri
                         if outcome.record.is_none() {
                             saved_task.last_error = None;
                         }
+                    } else {
+                        saved_task.limit_reached = false;
+                        saved_task.limit_warning = None;
+                        saved_task.clear_limit_warning_acknowledgements();
                     }
                 }
                 if let Some(saved_record) = &outcome.record {
@@ -1165,7 +1208,10 @@ fn perform_archive(app: &AppHandle, task_id: &str) -> Result<ArchiveRecord, Stri
                 }
             }
             if let Some(warning) = &outcome.limit_warning {
-                if !task.mutes_limit_warning(warning.kind) && !had_warning {
+                if !task.mutes_limit_warning(warning.kind)
+                    && !task.acknowledges_limit_warning(warning.kind)
+                    && !had_warning
+                {
                     limit_notification = Some(warning.clone());
                 }
             }
@@ -2046,6 +2092,9 @@ mod tests {
             mute_size_limit_warnings: false,
             last_archive: None,
             last_error: None,
+            limit_reached: false,
+            count_limit_warning_acknowledged: false,
+            size_limit_warning_acknowledged: false,
             limit_warning: None,
         };
         let effective = task.clone().with_defaults(&data);
@@ -2105,6 +2154,9 @@ mod tests {
             mute_size_limit_warnings: false,
             last_archive: None,
             last_error: None,
+            limit_reached: false,
+            count_limit_warning_acknowledged: false,
+            size_limit_warning_acknowledged: false,
             limit_warning: None,
         };
         let outcome = write_archive(&task).unwrap();
@@ -2167,6 +2219,9 @@ mod tests {
             mute_size_limit_warnings: false,
             last_archive: None,
             last_error: None,
+            limit_reached: false,
+            count_limit_warning_acknowledged: false,
+            size_limit_warning_acknowledged: false,
             limit_warning: None,
         };
 
@@ -2231,6 +2286,9 @@ mod tests {
             mute_size_limit_warnings: false,
             last_archive: None,
             last_error: None,
+            limit_reached: false,
+            count_limit_warning_acknowledged: false,
+            size_limit_warning_acknowledged: false,
             limit_warning: None,
         };
 
@@ -2277,6 +2335,9 @@ mod tests {
             mute_size_limit_warnings: false,
             last_archive: None,
             last_error: None,
+            limit_reached: false,
+            count_limit_warning_acknowledged: false,
+            size_limit_warning_acknowledged: false,
             limit_warning: None,
         };
 
@@ -2328,6 +2389,9 @@ mod tests {
             mute_size_limit_warnings: false,
             last_archive: None,
             last_error: None,
+            limit_reached: false,
+            count_limit_warning_acknowledged: false,
+            size_limit_warning_acknowledged: false,
             limit_warning: None,
         };
         let record = write_archive(&task).unwrap().record.unwrap();
@@ -2355,6 +2419,9 @@ mod tests {
             mute_size_limit_warnings: false,
             last_archive: None,
             last_error: None,
+            limit_reached: false,
+            count_limit_warning_acknowledged: false,
+            size_limit_warning_acknowledged: false,
             limit_warning: None,
         };
         let record = write_archive(&files_only).unwrap().record.unwrap();

@@ -73,6 +73,7 @@ type Task = {
   lastArchive: string | null;
   lastError: string | null;
   limitWarning: LimitWarning | null;
+  limitReached: boolean;
 };
 
 type RecordItem = {
@@ -114,7 +115,10 @@ type ViewState = {
   gameRunning: Record<string, boolean>;
   taskArchiveDirs: Record<string, string>;
 };
-type Draft = Omit<Task, "lastArchive" | "lastError" | "limitWarning">;
+type Draft = Omit<
+  Task,
+  "lastArchive" | "lastError" | "limitWarning" | "limitReached"
+>;
 
 const initialDefaults: ArchiveDefaults = {
   archiveDir: "",
@@ -167,8 +171,9 @@ function taskStatus(task: Task, gameRunning: boolean | undefined, t: Translate) 
 }
 
 function limitStatusLabel(task: Task, t: Translate) {
-  if (!task.limitWarning) return "";
-  return task.limitWarning.paused || !task.enabled
+  if (!task.limitReached && !task.limitWarning) return "";
+  const paused = task.limitWarning?.paused || !task.enabled;
+  return paused
     ? t("已达归档上限，任务已暂停")
     : t("已达归档上限，正在覆盖早期存档");
 }
@@ -816,8 +821,11 @@ function App() {
     }
   }
 
-  async function dismissLimitWarning(taskId: string) {
-    await run(() => invoke("dismiss_limit_warning", { id: taskId }));
+  async function dismissLimitWarning(
+    taskId: string,
+    kind: "count" | "size",
+  ) {
+    await run(() => invoke("dismiss_limit_warning", { id: taskId, kind }));
   }
 
   async function saveDraft(event: React.FormEvent<HTMLFormElement>) {
@@ -1158,7 +1166,10 @@ function App() {
                   <button
                     type="button"
                     className="limit-alert-confirm"
-                    onClick={() => void dismissLimitWarning(task.id)}
+                    onClick={() =>
+                      task.limitWarning &&
+                      void dismissLimitWarning(task.id, task.limitWarning.kind)
+                    }
                   >
                     <Check size={15} />
                     {t("我已确认")}
@@ -1270,7 +1281,7 @@ function App() {
                             <i />
                             {taskStatus(task, data.gameRunning[task.id], t).label}
                           </span>
-                          {task.limitWarning && (
+                          {(task.limitReached || task.limitWarning) && (
                             <span className="status-pill limit">
                               <i />
                               {limitStatusLabel(task, t)}
