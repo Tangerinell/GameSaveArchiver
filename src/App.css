@@ -1210,6 +1210,35 @@ button {
   color: #999bab;
   padding: 4px;
 }
+.confirm-backdrop {
+  z-index: 9;
+}
+.confirm-modal {
+  width: min(430px, 100%);
+}
+.confirm-modal .modal-heading {
+  margin-bottom: 16px;
+}
+.confirm-modal .modal-heading p {
+  font-size: 11px;
+  line-height: 1.6;
+  margin-top: 6px;
+  color: #6f7280;
+}
+.modal-icon-danger {
+  background: #fdecea;
+  color: #c2413c;
+}
+:root[data-theme="dark"] .modal-icon-danger {
+  background: #3a2224;
+  color: #f18a85;
+}
+.settings-confirm-delete {
+  margin-top: 14px;
+}
+.settings-confirm-delete .field-label {
+  margin-bottom: 4px;
+}
 .field-label {
   display: block;
   font-size: 10px;

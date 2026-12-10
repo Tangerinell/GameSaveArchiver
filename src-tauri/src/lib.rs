@@ -267,6 +267,8 @@ struct AppData {
     ui_scale_percent: u16,
     #[serde(default)]
     delete_archive_file: bool,
+    #[serde(default = "default_confirm_record_delete")]
+    confirm_record_delete: bool,
     #[serde(default)]
     language: Language,
 }
@@ -281,6 +283,7 @@ impl Default for AppData {
             archive_presets: Vec::new(),
             ui_scale_percent: default_ui_scale(),
             delete_archive_file: false,
+            confirm_record_delete: default_confirm_record_delete(),
             language: Language::default(),
         }
     }
@@ -288,6 +291,10 @@ impl Default for AppData {
 
 fn default_ui_scale() -> u16 {
     100
+}
+
+fn default_confirm_record_delete() -> bool {
+    true
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -376,6 +383,7 @@ struct ViewState {
     archive_presets: Vec<ArchivePreset>,
     ui_scale_percent: u16,
     delete_archive_file: bool,
+    confirm_record_delete: bool,
     language: Language,
     game_running: HashMap<String, bool>,
     task_archive_dirs: HashMap<String, String>,
@@ -442,6 +450,7 @@ fn get_state(app: AppHandle, state: State<'_, AppState>) -> Result<ViewState, St
         archive_presets: data.archive_presets.clone(),
         ui_scale_percent: data.ui_scale_percent,
         delete_archive_file: data.delete_archive_file,
+        confirm_record_delete: data.confirm_record_delete,
         language: data.language,
         game_running,
         task_archive_dirs,
@@ -477,6 +486,20 @@ fn set_delete_archive_file(delete_file: bool, state: State<'_, AppState>) -> Res
     let previous = std::mem::replace(&mut data.delete_archive_file, delete_file);
     if let Err(error) = state.write_data(&data) {
         data.delete_archive_file = previous;
+        return Err(error);
+    }
+    Ok(())
+}
+
+#[tauri::command]
+fn set_confirm_record_delete(enabled: bool, state: State<'_, AppState>) -> Result<(), String> {
+    let mut data = state
+        .data
+        .lock()
+        .map_err(|_| msg!("配置锁定失败", "Configuration lock failed"))?;
+    let previous = std::mem::replace(&mut data.confirm_record_delete, enabled);
+    if let Err(error) = state.write_data(&data) {
+        data.confirm_record_delete = previous;
         return Err(error);
     }
     Ok(())
@@ -1952,6 +1975,7 @@ pub fn run() {
             set_theme,
             set_ui_scale,
             set_delete_archive_file,
+            set_confirm_record_delete,
             set_language,
             set_archive_defaults,
             save_task,
@@ -1994,9 +2018,11 @@ mod tests {
     fn new_and_legacy_configurations_default_to_full_size_ui() {
         assert_eq!(AppData::default().ui_scale_percent, 100);
         assert!(!AppData::default().delete_archive_file);
+        assert!(AppData::default().confirm_record_delete);
         assert_eq!(AppData::default().language, Language::ZhCn);
         let legacy: AppData = serde_json::from_str(r#"{"tasks":[],"history":[]}"#).unwrap();
         assert_eq!(legacy.ui_scale_percent, 100);
+        assert!(legacy.confirm_record_delete);
         assert_eq!(legacy.language, Language::ZhCn);
         let english: AppData =
             serde_json::from_str(r#"{"tasks":[],"history":[],"language":"en"}"#).unwrap();

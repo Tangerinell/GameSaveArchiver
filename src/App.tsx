@@ -92,6 +92,13 @@ type DeleteHistoryResult = {
   failedFiles: string[];
 };
 
+type ConfirmRequest = {
+  title: string;
+  message: string;
+  confirmLabel: string;
+  onConfirm: () => void;
+};
+
 type Theme = "light" | "dark";
 type ArchiveDefaults = Pick<
   Task,
@@ -111,6 +118,7 @@ type ViewState = {
   archivePresets: { id: string; name: string; defaults: ArchiveDefaults }[];
   uiScalePercent: number;
   deleteArchiveFile: boolean;
+  confirmRecordDelete: boolean;
   language: Language;
   gameRunning: Record<string, boolean>;
   taskArchiveDirs: Record<string, string>;
@@ -512,12 +520,24 @@ function App() {
     archivePresets: [],
     uiScalePercent: 100,
     deleteArchiveFile: false,
+    confirmRecordDelete: true,
     language: "zh-CN",
     gameRunning: {},
     taskArchiveDirs: {},
   });
   const t = useMemo(() => translator(data.language), [data.language]);
   const [draft, setDraft] = useState<Draft | null>(null);
+  const [confirmRequest, setConfirmRequest] = useState<ConfirmRequest | null>(
+    null,
+  );
+  useEffect(() => {
+    if (!confirmRequest) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") setConfirmRequest(null);
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [confirmRequest]);
   const [busyId, setBusyId] = useState<string | null>(null);
   const [taskErrors, setTaskErrors] = useState<Record<string, string>>({});
   const [taskErrorNotice, setTaskErrorNotice] = useState<{
@@ -911,7 +931,7 @@ function App() {
     await run(() => invoke("mute_limit_warning", { id: taskId, kind }));
   }
 
-  async function clearHistory(taskId?: string) {
+  function clearHistory(taskId?: string) {
     const records = taskId
       ? data.history.filter((record) => record.taskId === taskId)
       : data.history;
@@ -926,18 +946,19 @@ function App() {
     const action = data.deleteArchiveFile
       ? t("并删除对应的 ZIP 文件")
       : t("，保留 ZIP 文件");
-    if (
-      !window.confirm(
-        t("清除{scope}的 {count} 条记录{action}？", {
-          scope,
-          count: records.length,
-          action,
-        }),
-      )
-    ) {
-      return;
-    }
+    setConfirmRequest({
+      title: t("清除归档记录"),
+      message: t("清除{scope}的 {count} 条记录{action}？", {
+        scope,
+        count: records.length,
+        action,
+      }),
+      confirmLabel: t("确认清除"),
+      onConfirm: () => void performClearHistory(taskId),
+    });
+  }
 
+  async function performClearHistory(taskId?: string) {
     setError("");
     try {
       const result = await invoke<DeleteHistoryResult>(
@@ -1477,19 +1498,20 @@ function App() {
                         <button
                           className="icon-button danger-icon"
                           title={t("删除任务")}
-                          onClick={() => {
-                            if (
-                              window.confirm(
-                                t(
-                                  "删除任务“{name}”？已生成的归档文件不会删除。",
-                                  { name: task.name },
+                          onClick={() =>
+                            setConfirmRequest({
+                              title: t("删除任务"),
+                              message: t(
+                                "删除任务“{name}”？已生成的归档文件不会删除。",
+                                { name: task.name },
+                              ),
+                              confirmLabel: t("确认删除"),
+                              onConfirm: () =>
+                                void run(() =>
+                                  invoke("delete_task", { id: task.id }),
                                 ),
-                              )
-                            )
-                              void run(() =>
-                                invoke("delete_task", { id: task.id }),
-                              );
-                          }}
+                            })
+                          }
                         >
                           <Trash2 size={16} />
                         </button>
@@ -1626,21 +1648,26 @@ function App() {
                       title={t("删除归档记录")}
                       aria-label={t("删除归档记录")}
                       onClick={() => {
-                        if (
-                          window.confirm(
-                            data.deleteArchiveFile
-                              ? t(
-                                  "删除这条记录和磁盘上的 ZIP 文件？此操作无法撤销。",
-                                )
-                              : t(
-                                  "删除这条归档记录？磁盘上的 ZIP 文件会保留。",
-                                ),
-                          )
-                        ) {
+                        const remove = () =>
                           void run(() =>
                             invoke("delete_archive_record", { id: item.id }),
                           );
+                        if (!data.confirmRecordDelete) {
+                          remove();
+                          return;
                         }
+                        setConfirmRequest({
+                          title: t("删除归档记录"),
+                          message: data.deleteArchiveFile
+                            ? t(
+                                "删除这条记录和磁盘上的 ZIP 文件？此操作无法撤销。",
+                              )
+                            : t(
+                                "删除这条归档记录？磁盘上的 ZIP 文件会保留。",
+                              ),
+                          confirmLabel: t("确认删除"),
+                          onConfirm: remove,
+                        });
                       }}
                     >
                       <Trash2 size={16} />
@@ -1762,6 +1789,28 @@ function App() {
                       )
                     }
                   />
+                </div>
+                <div className="settings-confirm-delete">
+                  <label className="field-label follow-global">
+                    <input
+                      type="checkbox"
+                      checked={data.confirmRecordDelete}
+                      disabled={loading}
+                      onChange={(event) =>
+                        void run(() =>
+                          invoke("set_confirm_record_delete", {
+                            enabled: event.target.checked,
+                          }),
+                        )
+                      }
+                    />
+                    {t("删除单条记录前显示确认提示")}
+                  </label>
+                  <small className="field-hint">
+                    {t(
+                      "仅对删除单条归档记录生效；清除全部记录和删除任务始终需要确认。",
+                    )}
+                  </small>
                 </div>
               </section>
               <form
@@ -2256,6 +2305,62 @@ function App() {
                   <FolderOpen size={16} />
                 )}
                 {t("选择目录")}
+              </button>
+            </div>
+          </section>
+        </div>
+      )}
+      {confirmRequest && (
+        <div
+          className="modal-backdrop confirm-backdrop"
+          onMouseDown={(event) => {
+            if (event.target === event.currentTarget) setConfirmRequest(null);
+          }}
+        >
+          <section
+            className="task-modal confirm-modal"
+            role="alertdialog"
+            aria-modal="true"
+            aria-labelledby="confirm-dialog-title"
+            aria-describedby="confirm-dialog-message"
+          >
+            <div className="modal-heading">
+              <div>
+                <div className="modal-icon modal-icon-danger">
+                  <Trash2 size={19} />
+                </div>
+                <h2 id="confirm-dialog-title">{confirmRequest.title}</h2>
+                <p id="confirm-dialog-message">{confirmRequest.message}</p>
+              </div>
+              <button
+                type="button"
+                className="close-modal"
+                aria-label={t("关闭")}
+                onClick={() => setConfirmRequest(null)}
+              >
+                <X size={18} />
+              </button>
+            </div>
+            <div className="modal-footer">
+              <button
+                type="button"
+                className="secondary-button"
+                onClick={() => setConfirmRequest(null)}
+              >
+                {t("取消")}
+              </button>
+              <button
+                type="button"
+                className="danger-button"
+                autoFocus
+                onClick={() => {
+                  const { onConfirm } = confirmRequest;
+                  setConfirmRequest(null);
+                  onConfirm();
+                }}
+              >
+                <Trash2 size={15} />
+                {confirmRequest.confirmLabel}
               </button>
             </div>
           </section>

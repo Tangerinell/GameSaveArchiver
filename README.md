@@ -57,6 +57,8 @@ The history page first groups records by task. Each task row has shortcuts that 
 
 By default, deleting history removes only its record. Change **Settings → Delete archive records** to also delete the corresponding ZIP files. File deletion cannot be undone.
 
+Deleting a task and clearing all history always ask for confirmation. Whether deleting a single record asks first can be toggled separately under **Settings → Delete archive records → Show a confirmation prompt before deleting a single record**.
+
 ## Data and privacy
 
 Task configuration, presets, theme, language, interface scale, and archive history are stored in a `data` folder beside `GameSaveArchiver.exe`. Keep this folder with the executable when moving the portable app.

@@ -167,6 +167,13 @@ const english: Record<string, string> = {
     "Deleting a record removes only the list entry; the ZIP file is kept.",
   "仅删除记录，保留 ZIP": "Delete record only, keep ZIP",
   "删除记录并删除 ZIP": "Delete record and ZIP",
+  "删除单条记录前显示确认提示":
+    "Show a confirmation prompt before deleting a single record",
+  "仅对删除单条归档记录生效；清除全部记录和删除任务始终需要确认。":
+    "Only applies to deleting a single archive record. Clearing records and deleting tasks always require confirmation.",
+  "清除归档记录": "Clear archive records",
+  "确认清除": "Clear",
+  "确认删除": "Delete",
   "归档预设": "Archive presets",
   "为不同游戏设置并复用目录和保留规则":
     "Create reusable folder and retention rules for different games",
