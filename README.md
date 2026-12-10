@@ -17,6 +17,7 @@ GameSave Archiver is a lightweight Windows desktop app for automatically backing
 - Keep running in the Windows notification area, with optional silent startup at sign-in.
 - Browse history by task and choose whether deleting history also deletes its ZIP files.
 - Switch between light and dark themes and adjust the interface scale.
+- Use the interface in Simplified Chinese or English; new installations follow the Windows display language on first launch.
 
 ## Download and run
 
@@ -37,7 +38,7 @@ Keep the extracted folder in a stable location if startup at sign-in is enabled.
 
 When a monitored task has no archive folder configured, saving prompts you to choose one. The game process status is shown on its task card. Each task card also lists the save source folder and that task's archive folder, each with a button that opens it in File Explorer. **Archive now** always creates a manual backup, independently of automatic monitoring or the schedule.
 
-In **Settings**, create named archive presets and choose the startup, theme, and interface scale options. Tasks that follow a preset use its current values, so edits to that preset apply to those tasks. The bottom of **Settings** shows the app version and a link to the GitHub repository.
+In **Settings**, create named archive presets and choose the language, startup, theme, and interface scale options. Tasks that follow a preset use its current values, so edits to that preset apply to those tasks. The bottom of **Settings** shows the app version and a link to the GitHub repository.
 
 ## Archive layout and retention
 
@@ -57,7 +58,7 @@ By default, deleting history removes only its record. Change **Settings → Dele
 
 ## Data and privacy
 
-Task configuration, presets, theme, interface scale, and archive history are stored in a `data` folder beside `GameSaveArchiver.exe`. Keep this folder with the executable when moving the portable app.
+Task configuration, presets, theme, language, interface scale, and archive history are stored in a `data` folder beside `GameSaveArchiver.exe`. Keep this folder with the executable when moving the portable app.
 
 GameSave Archiver does not upload save files or configuration. Archives are written to the locations selected in each task or preset.
 

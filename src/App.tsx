@@ -31,6 +31,7 @@ import {
   Trash2,
   X,
 } from "lucide-react";
+import { localeOf, translator, type Language, type Translate } from "./i18n";
 import "./App.css";
 
 type IntervalUnit = "seconds" | "minutes" | "hours";
@@ -105,6 +106,7 @@ type ViewState = {
   archivePresets: { id: string; name: string; defaults: ArchiveDefaults }[];
   uiScalePercent: number;
   deleteArchiveFile: boolean;
+  language: Language;
   gameRunning: Record<string, boolean>;
   taskArchiveDirs: Record<string, string>;
 };
@@ -137,36 +139,39 @@ const sectionTitles = {
   settings: "设置",
 };
 
-function taskStatus(task: Task, gameRunning?: boolean) {
+function taskStatus(task: Task, gameRunning: boolean | undefined, t: Translate) {
   if (task.limitWarning) {
     return {
       label:
         task.limitWarning.paused || !task.enabled
-          ? "已达归档上限，任务已暂停"
-          : "已达归档上限，正在覆盖早期存档",
+          ? t("已达归档上限，任务已暂停")
+          : t("已达归档上限，正在覆盖早期存档"),
       tone: "limit",
     };
   }
   if (!task.gameExe) {
     return {
-      label: task.enabled ? "定时归档已启用" : "定时归档已暂停",
+      label: task.enabled ? t("定时归档已启用") : t("定时归档已暂停"),
       tone: task.enabled ? "running" : "paused",
     };
   }
   if (gameRunning === undefined) {
-    return { label: "正在检测游戏进程", tone: "monitor-paused" };
+    return { label: t("正在检测游戏进程"), tone: "monitor-paused" };
   }
   if (!task.enabled) {
-    return { label: "自动监视已暂停", tone: "monitor-paused" };
+    return { label: t("自动监视已暂停"), tone: "monitor-paused" };
   }
   return gameRunning
-    ? { label: "自动监视已启用 · 游戏运行中", tone: "monitor-active" }
-    : { label: "自动监视已启用 · 等待游戏启动", tone: "monitor-waiting" };
+    ? { label: t("自动监视已启用 · 游戏运行中"), tone: "monitor-active" }
+    : {
+        label: t("自动监视已启用 · 等待游戏启动"),
+        tone: "monitor-waiting",
+      };
 }
 
-function formatDate(value: string | null) {
-  if (!value) return "尚无归档";
-  return new Intl.DateTimeFormat("zh-CN", {
+function formatDate(value: string | null, language: Language) {
+  if (!value) return language === "en" ? "No archives yet" : "尚无归档";
+  return new Intl.DateTimeFormat(localeOf(language), {
     month: "2-digit",
     day: "2-digit",
     hour: "2-digit",
@@ -181,10 +186,33 @@ function formatSize(bytes: number) {
   return `${(bytes / 1024 ** 3).toFixed(2)} GB`;
 }
 
-function formatLimitProgress(warning: LimitWarning) {
+function formatLimitProgress(warning: LimitWarning, t: Translate) {
   return warning.kind === "count"
-    ? `${warning.current} / ${warning.limit} 份`
+    ? t("{current} / {limit} 份", {
+        current: warning.current,
+        limit: warning.limit,
+      })
     : `${formatSize(warning.current)} / ${formatSize(warning.limit)}`;
+}
+
+function formatWarningMessage(warning: LimitWarning, t: Translate) {
+  if (warning.kind === "count") {
+    return warning.paused
+      ? t("已达到归档份数上限（{limit} 份），任务已自动暂停。", {
+          limit: warning.limit,
+        })
+      : t("已达到归档份数上限（{limit} 份），如不处理，最早期的存档将被覆盖。", {
+          limit: warning.limit,
+        });
+  }
+  return warning.paused
+    ? t("已达到归档总大小上限（{limit} MiB），任务已自动暂停。", {
+        limit: warning.limit / 1024 / 1024,
+      })
+    : t(
+        "已达到归档总大小上限（{limit} MiB），如不处理，最早期的存档将被覆盖。",
+        { limit: warning.limit / 1024 / 1024 },
+      );
 }
 
 type SelectOption = { value: string; label: string };
@@ -195,12 +223,14 @@ function SelectMenu({
   onChange,
   disabled,
   label,
+  placeholder,
 }: {
   value: string;
   options: SelectOption[];
   onChange: (value: string) => void;
   disabled?: boolean;
   label: string;
+  placeholder?: string;
 }) {
   const [open, setOpen] = useState(false);
   const [activeIndex, setActiveIndex] = useState(0);
@@ -332,7 +362,7 @@ function SelectMenu({
         onClick={() => (open ? setOpen(false) : openMenu())}
         onKeyDown={handleKeyDown}
       >
-        <span>{selected?.label ?? "请选择"}</span>
+        <span>{selected?.label ?? placeholder ?? "请选择"}</span>
         <ChevronDown size={15} aria-hidden="true" />
       </button>
       {open &&
@@ -368,15 +398,17 @@ function SelectMenu({
 function ArchiveLimitFields({
   value,
   onChange,
+  t,
 }: {
   value: ArchiveDefaults;
   onChange: (changes: Partial<ArchiveDefaults>) => void;
+  t: Translate;
 }) {
   return (
     <>
       <div className="form-columns">
         <label className="field-label">
-          归档间隔
+          {t("归档间隔")}
           <input
             type="number"
             min={1}
@@ -389,13 +421,14 @@ function ArchiveLimitFields({
           />
         </label>
         <div className="field-label">
-          间隔单位
+          {t("间隔单位")}
           <SelectMenu
-            label="间隔单位"
+            label={t("间隔单位")}
+            placeholder={t("请选择")}
             value={value.intervalUnit}
-            options={Object.entries(intervalLabels).map(([value, label]) => ({
-              value,
-              label,
+            options={Object.entries(intervalLabels).map(([option, label]) => ({
+              value: option,
+              label: t(label),
             }))}
             onChange={(next) =>
               onChange({ intervalUnit: next as IntervalUnit })
@@ -405,7 +438,7 @@ function ArchiveLimitFields({
       </div>
       <div className="form-columns">
         <label className="field-label">
-          保留归档份数
+          {t("保留归档份数")}
           <input
             type="number"
             min={1}
@@ -418,7 +451,7 @@ function ArchiveLimitFields({
           />
         </label>
         <label className="field-label">
-          归档总大小上限（MiB）
+          {t("归档总大小上限（MiB）")}
           <input
             type="number"
             min={0}
@@ -429,17 +462,18 @@ function ArchiveLimitFields({
               onChange({ retentionSizeMib: Number(event.target.value) })
             }
           />
-          <small className="field-hint">0 表示不限制总大小。</small>
+          <small className="field-hint">{t("0 表示不限制总大小。")}</small>
         </label>
       </div>
       <div className="field-label">
-        达到上限后
+        {t("达到上限后")}
         <SelectMenu
-          label="达到上限后"
+          label={t("达到上限后")}
+          placeholder={t("请选择")}
           value={value.retentionPolicy}
           options={[
-            { value: "overwrite", label: "覆盖最早的归档并继续" },
-            { value: "pause", label: "强制暂停任务并提醒" },
+            { value: "overwrite", label: t("覆盖最早的归档并继续") },
+            { value: "pause", label: t("强制暂停任务并提醒") },
           ]}
           onChange={(next) =>
             onChange({ retentionPolicy: next as RetentionPolicy })
@@ -447,8 +481,12 @@ function ArchiveLimitFields({
         />
         <small className="field-hint">
           {value.retentionPolicy === "pause"
-            ? "达到份数或总大小上限时不再创建新归档，并暂停该任务，等待手动处理。"
-            : "达到份数或总大小上限时自动删除最早的归档，为新归档让出空间；达到上限时会发送提醒。"}
+            ? t(
+                "达到份数或总大小上限时不再创建新归档，并暂停该任务，等待手动处理。",
+              )
+            : t(
+                "达到份数或总大小上限时自动删除最早的归档，为新归档让出空间；达到上限时会发送提醒。",
+              )}
         </small>
       </div>
     </>
@@ -465,9 +503,11 @@ function App() {
     archivePresets: [],
     uiScalePercent: 100,
     deleteArchiveFile: false,
+    language: "zh-CN",
     gameRunning: {},
     taskArchiveDirs: {},
   });
+  const t = useMemo(() => translator(data.language), [data.language]);
   const [draft, setDraft] = useState<Draft | null>(null);
   const [busyId, setBusyId] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
@@ -582,6 +622,10 @@ function App() {
   }, [data.theme]);
 
   useEffect(() => {
+    document.documentElement.lang = data.language;
+  }, [data.language]);
+
+  useEffect(() => {
     const scale = data.uiScalePercent / 100;
     document.documentElement.style.setProperty("--ui-scale", String(scale));
     document.documentElement.style.setProperty(
@@ -598,6 +642,17 @@ function App() {
     setData((current) => ({ ...current, uiScalePercent: scale }));
     try {
       await invoke("set_ui_scale", { scale });
+    } catch (cause) {
+      setError(String(cause));
+      await refresh();
+    }
+  }
+
+  async function changeLanguage(language: Language) {
+    if (language === data.language) return;
+    setData((current) => ({ ...current, language }));
+    try {
+      await invoke("set_language", { language });
     } catch (cause) {
       setError(String(cause));
       await refresh();
@@ -646,7 +701,10 @@ function App() {
     const selected = await open({
       directory: true,
       multiple: false,
-      title: field === "sourceDir" ? "选择存档源目录" : "选择归档保存目录",
+      title:
+        field === "sourceDir"
+          ? t("选择存档源目录")
+          : t("选择归档保存目录"),
     });
     if (typeof selected === "string")
       setDraft((current) =>
@@ -658,7 +716,7 @@ function App() {
     try {
       const selected = await open({
         directory: true,
-        title: "选择默认归档目录",
+        title: t("选择默认归档目录"),
       });
       if (typeof selected === "string") editSettings({ archiveDir: selected });
     } catch (cause) {
@@ -716,8 +774,8 @@ function App() {
   async function chooseGame() {
     const selected = await open({
       multiple: false,
-      title: "选择游戏程序",
-      filters: [{ name: "Windows 程序", extensions: ["exe"] }],
+      title: t("选择游戏程序"),
+      filters: [{ name: t("Windows 程序"), extensions: ["exe"] }],
     });
     if (typeof selected === "string")
       setDraft((current) =>
@@ -729,7 +787,7 @@ function App() {
     try {
       const selected = await open({
         multiple: true,
-        title: "选择要额外归档的文件",
+        title: t("选择要额外归档的文件"),
       });
       if (!selected) return;
       const picked = Array.isArray(selected) ? selected : [selected];
@@ -778,7 +836,7 @@ function App() {
       const selected = await open({
         directory: true,
         multiple: false,
-        title: "为当前任务选择归档目录",
+        title: t("为当前任务选择归档目录"),
       });
       if (typeof selected !== "string") return;
       await invoke("save_task_with_archive_directory", {
@@ -817,12 +875,24 @@ function App() {
       : data.history;
     if (records.length === 0) return;
     const scope = taskId
-      ? `任务“${data.tasks.find((task) => task.id === taskId)?.name ?? records[0].taskName}”`
-      : "所有任务";
+      ? t("任务“{name}”", {
+          name:
+            data.tasks.find((task) => task.id === taskId)?.name ??
+            records[0].taskName,
+        })
+      : t("所有任务");
     const action = data.deleteArchiveFile
-      ? "并删除对应的 ZIP 文件"
-      : "，保留 ZIP 文件";
-    if (!window.confirm(`清除${scope}的 ${records.length} 条记录${action}？`)) {
+      ? t("并删除对应的 ZIP 文件")
+      : t("，保留 ZIP 文件");
+    if (
+      !window.confirm(
+        t("清除{scope}的 {count} 条记录{action}？", {
+          scope,
+          count: records.length,
+          action,
+        }),
+      )
+    ) {
       return;
     }
 
@@ -835,7 +905,13 @@ function App() {
       await refresh();
       if (result.failedFiles.length > 0) {
         setError(
-          `已清除 ${result.removedRecords} 条记录，有 ${result.failedFiles.length} 个 ZIP 文件无法删除，相关记录已保留。`,
+          t(
+            "已清除 {removed} 条记录，有 {failed} 个 ZIP 文件无法删除，相关记录已保留。",
+            {
+              removed: result.removedRecords,
+              failed: result.failedFiles.length,
+            },
+          ),
         );
       }
     } catch (cause) {
@@ -858,14 +934,15 @@ function App() {
             </strong>
           </div>
         </div>
-        <nav className="sidebar-nav" aria-label="主菜单">
-          <div className="nav-label">工作区</div>
+        <nav className="sidebar-nav" aria-label={t("主菜单")}>
+          <div className="nav-label">{t("工作区")}</div>
           <button
             className={`nav-item ${activeSection === "tasks" ? "selected" : ""}`}
             onClick={() => setActiveSection("tasks")}
           >
             <Folder size={17} />
-            归档任务<span className="nav-count">{data.tasks.length}</span>
+            {t("归档任务")}
+            <span className="nav-count">{data.tasks.length}</span>
           </button>
           <button
             className={`nav-item ${activeSection === "history" ? "selected" : ""}`}
@@ -875,7 +952,7 @@ function App() {
             }}
           >
             <History size={17} />
-            归档记录
+            {t("归档记录")}
           </button>
         </nav>
         <div className="sidebar-bottom">
@@ -884,11 +961,13 @@ function App() {
             onClick={() => setActiveSection("settings")}
           >
             <Settings2 size={17} />
-            设置
+            {t("设置")}
           </button>
           <div className="version-line">
             <span className="online-dot" />
-            {appVersion ? `v${appVersion} · 后台服务正常` : "后台服务正常"}
+            {appVersion
+              ? t("v{version} · 后台服务正常", { version: appVersion })
+              : t("后台服务正常")}
           </div>
         </div>
       </aside>
@@ -896,12 +975,12 @@ function App() {
       <main className="main-area">
         <header className="topbar">
           <div className="breadcrumb">
-            GameSave Archiver <span>/</span> {sectionTitles[activeSection]}
+            GameSave Archiver <span>/</span> {t(sectionTitles[activeSection])}
           </div>
           <div className="topbar-actions">
             <button className="theme-toggle" onClick={() => void toggleTheme()}>
               {data.theme === "dark" ? <Sun size={15} /> : <Moon size={15} />}
-              {data.theme === "dark" ? "浅色模式" : "深色模式"}
+              {data.theme === "dark" ? t("浅色模式") : t("深色模式")}
             </button>
           </div>
         </header>
@@ -909,27 +988,29 @@ function App() {
         <div className="content">
           <section className="page-heading">
             {activeSection === "settings" ? (
-              <h1>设置</h1>
+              <h1>{t("设置")}</h1>
             ) : (
               <div>
                 <div className="eyebrow">
                   <Sparkles size={13} />
-                  安全地保存每一次进度
+                  {t("安全地保存每一次进度")}
                 </div>
                 <h1>
                   {activeSection === "tasks"
-                    ? "你的游戏存档"
+                    ? t("你的游戏存档")
                     : activeSection === "history"
-                      ? (selectedHistoryTask?.name ?? "归档记录")
-                      : "设置"}
+                      ? (selectedHistoryTask?.name ?? t("归档记录"))
+                      : t("设置")}
                 </h1>
                 <p>
                   {activeSection === "tasks"
-                    ? "自动归档游戏存档，重要进度随时可回溯。"
+                    ? t("自动归档游戏存档，重要进度随时可回溯。")
                     : activeSection === "history" && selectedHistoryTask
-                      ? `共 ${selectedHistory.length} 条记录`
+                      ? t("共 {count} 条记录", {
+                          count: selectedHistory.length,
+                        })
                       : activeSection === "history"
-                        ? "先选择任务，再查看对应的归档记录。"
+                        ? t("先选择任务，再查看对应的归档记录。")
                         : ""}
                 </p>
               </div>
@@ -941,7 +1022,7 @@ function App() {
                 onClick={() => setDraft(blankDraft(data.archiveDefaults))}
               >
                 <Plus size={17} />
-                新建任务
+                {t("新建任务")}
               </button>
             )}
             {activeSection === "history" &&
@@ -951,7 +1032,7 @@ function App() {
                   onClick={() => setHistoryTaskId(null)}
                 >
                   <ArrowLeft size={15} />
-                  返回任务列表
+                  {t("返回任务列表")}
                 </button>
               ) : (
                 <button
@@ -960,7 +1041,7 @@ function App() {
                   onClick={() => void clearHistory()}
                 >
                   <Trash2 size={15} />
-                  清除全部
+                  {t("清除全部")}
                 </button>
               ))}
           </section>
@@ -968,7 +1049,7 @@ function App() {
           {error && (
             <div className="error-banner">
               <span>{error}</span>
-              <button onClick={() => setError("")} aria-label="关闭">
+              <button onClick={() => setError("")} aria-label={t("关闭")}>
                 <X size={16} />
               </button>
             </div>
@@ -987,17 +1068,26 @@ function App() {
                 </div>
                 <div className="limit-alert-body">
                   <strong>
-                    任务“{task.name}”：{task.limitWarning?.message}
+                    {task.limitWarning
+                      ? t("任务“{name}”：{message}", {
+                          name: task.name,
+                          message: formatWarningMessage(task.limitWarning, t),
+                        })
+                      : t("任务“{name}”", { name: task.name })}
                   </strong>
                   <span>
-                    当前进度{" "}
+                    {t("当前进度")}{" "}
                     {task.limitWarning
-                      ? formatLimitProgress(task.limitWarning)
+                      ? formatLimitProgress(task.limitWarning, t)
                       : ""}
-                    。
+                    {t("。")}
                     {task.limitWarning?.paused
-                      ? "清理旧归档、调整上限，或在设置中改为“覆盖最早的归档并继续”后，可重新启用该任务。"
-                      : "任务仍在继续归档；如不处理，最早期的存档会被自动删除。清理旧归档或调高上限后，可继续保留更多存档。"}
+                      ? t(
+                          "清理旧归档、调整上限，或在设置中改为“覆盖最早的归档并继续”后，可重新启用该任务。",
+                        )
+                      : t(
+                          "任务仍在继续归档；如不处理，最早期的存档会被自动删除。清理旧归档或调高上限后，可继续保留更多存档。",
+                        )}
                   </span>
                 </div>
                 <button
@@ -1006,7 +1096,7 @@ function App() {
                   onClick={() => void dismissLimitWarning(task.id)}
                 >
                   <Check size={15} />
-                  我已确认
+                  {t("我已确认")}
                 </button>
               </section>
             ))}
@@ -1019,10 +1109,10 @@ function App() {
                     <Archive size={18} />
                   </div>
                   <div>
-                    <span>归档任务</span>
+                    <span>{t("归档任务")}</span>
                     <strong>
                       {data.tasks.length}
-                      <small> 个</small>
+                      <small> {t("个")}</small>
                     </strong>
                   </div>
                 </div>
@@ -1031,10 +1121,10 @@ function App() {
                     <Play size={17} />
                   </div>
                   <div>
-                    <span>正在运行</span>
+                    <span>{t("正在运行")}</span>
                     <strong>
                       {enabledCount}
-                      <small> 个</small>
+                      <small> {t("个")}</small>
                     </strong>
                   </div>
                 </div>
@@ -1043,10 +1133,10 @@ function App() {
                     <HardDrive size={18} />
                   </div>
                   <div>
-                    <span>已创建归档</span>
+                    <span>{t("已创建归档")}</span>
                     <strong>
                       {data.history.length}
-                      <small> 份</small>
+                      <small> {t("份")}</small>
                     </strong>
                   </div>
                 </div>
@@ -1055,20 +1145,20 @@ function App() {
                     <Check size={16} />
                   </div>
                   <div>
-                    <b>自动验证归档</b>
-                    <span>每份 ZIP 完成后都会检查完整性</span>
+                    <b>{t("自动验证归档")}</b>
+                    <span>{t("每份 ZIP 完成后都会检查完整性")}</span>
                   </div>
                 </div>
               </section>
 
               <div className="section-head">
                 <div>
-                  <h2>任务列表</h2>
-                  <span>管理你的存档归档计划</span>
+                  <h2>{t("任务列表")}</h2>
+                  <span>{t("管理你的存档归档计划")}</span>
                 </div>
                 <button className="text-button" onClick={() => void refresh()}>
                   <LoaderCircle size={15} className={loading ? "spin" : ""} />
-                  刷新
+                  {t("刷新")}
                 </button>
               </div>
 
@@ -1087,15 +1177,15 @@ function App() {
                       <Archive size={13} />
                     </div>
                   </div>
-                  <h3>准备好守护你的游戏进度了吗？</h3>
-                  <p>创建第一个归档任务，选择存档文件夹和保存位置。</p>
+                  <h3>{t("准备好守护你的游戏进度了吗？")}</h3>
+                  <p>{t("创建第一个归档任务，选择存档文件夹和保存位置。")}</p>
                   <button
                     className="primary-button"
                     disabled={loading}
                     onClick={() => setDraft(blankDraft(data.archiveDefaults))}
                   >
                     <Plus size={17} />
-                    创建第一个任务
+                    {t("创建第一个任务")}
                   </button>
                 </div>
               ) : (
@@ -1109,10 +1199,10 @@ function App() {
                         <div className="task-title-line">
                           <h3>{task.name}</h3>
                           <span
-                            className={`status-pill ${taskStatus(task, data.gameRunning[task.id]).tone}`}
+                            className={`status-pill ${taskStatus(task, data.gameRunning[task.id], t).tone}`}
                           >
                             <i />
-                            {taskStatus(task, data.gameRunning[task.id]).label}
+                            {taskStatus(task, data.gameRunning[task.id], t).label}
                           </span>
                           <span
                             className={`task-kind ${task.gameExe ? "process-kind" : "timer-kind"}`}
@@ -1120,12 +1210,12 @@ function App() {
                             {task.gameExe ? (
                               <>
                                 <Gamepad2 size={11} />
-                                进程监视
+                                {t("进程监视")}
                               </>
                             ) : (
                               <>
                                 <Clock3 size={11} />
-                                定时任务
+                                {t("定时任务")}
                               </>
                             )}
                           </span>
@@ -1133,14 +1223,15 @@ function App() {
                         <div className="task-path">
                           <Folder size={13} />
                           <span title={task.sourceDir}>
-                            {task.sourceDir || "未指定源目录，仅归档指定文件"}
+                            {task.sourceDir ||
+                              t("未指定源目录，仅归档指定文件")}
                           </span>
                           {task.sourceDir && (
                             <button
                               type="button"
                               className="path-open"
-                              title="打开存档源目录"
-                              aria-label="打开存档源目录"
+                              title={t("打开存档源目录")}
+                              aria-label={t("打开存档源目录")}
                               onClick={() => void openFolder(task.sourceDir)}
                             >
                               <FolderOpen size={12} />
@@ -1161,8 +1252,8 @@ function App() {
                           <button
                             type="button"
                             className="path-open"
-                            title="打开该任务的归档文件夹"
-                            aria-label="打开该任务的归档文件夹"
+                            title={t("打开该任务的归档文件夹")}
+                            aria-label={t("打开该任务的归档文件夹")}
                             onClick={() => void openTaskArchive(task.id)}
                           >
                             <FolderOpen size={12} />
@@ -1170,49 +1261,64 @@ function App() {
                         </div>
                         <div className="task-meta">
                           <span>
-                            <Clock3 size={13} />每{" "}
-                            {effectiveSettings(task).intervalValue}{" "}
-                            {
-                              intervalLabels[
-                                effectiveSettings(task).intervalUnit
-                              ]
-                            }
+                            <Clock3 size={13} />{" "}
+                            {t("每 {value} {unit}", {
+                              value: effectiveSettings(task).intervalValue,
+                              unit: t(
+                                intervalLabels[
+                                  effectiveSettings(task).intervalUnit
+                                ],
+                              ),
+                            })}
                           </span>
                           <span>
                             <History size={13} />
-                            最多 {effectiveSettings(task).retentionCount} 份
+                            {t("最多 {count} 份", {
+                              count: effectiveSettings(task).retentionCount,
+                            })}
                             {effectiveSettings(task).retentionSizeMib > 0 &&
                               ` · ${effectiveSettings(task).retentionSizeMib} MiB`}
                             {effectiveSettings(task).retentionPolicy === "pause"
-                              ? " · 达上限暂停"
-                              : " · 达上限覆盖"}
+                              ? t(" · 达上限暂停")
+                              : t(" · 达上限覆盖")}
                           </span>
                           {task.sourceFiles.length > 0 && (
                             <span title={task.sourceFiles.join("\n")}>
                               <File size={13} />
-                              {task.sourceFiles.length} 个指定文件
+                              {t("{count} 个指定文件", {
+                                count: task.sourceFiles.length,
+                              })}
                             </span>
                           )}
                           {task.followGlobal && (
                             <span>
                               {data.archivePresets.find(
                                 (preset) => preset.id === task.presetId,
-                              )?.name ?? "默认预设"}
+                              )?.name ?? t("默认预设")}
                             </span>
                           )}
-                          <span>上次归档 {formatDate(task.lastArchive)}</span>
+                          <span>
+                            {task.lastArchive
+                              ? t("上次归档 {date}", {
+                                  date: formatDate(
+                                    task.lastArchive,
+                                    data.language,
+                                  ),
+                                })
+                              : t("尚无归档")}
+                          </span>
                         </div>
                         {task.lastError && (
                           <div className="task-error">
-                            最近失败：{task.lastError}
+                            {t("最近失败：{error}", { error: task.lastError })}
                           </div>
                         )}
                       </div>
                       <div className="task-actions">
                         <button
                           className="icon-button"
-                          title="手动立即归档"
-                          aria-label="手动立即归档"
+                          title={t("手动立即归档")}
+                          aria-label={t("手动立即归档")}
                           disabled={busyId === task.id}
                           onClick={() => void archiveNow(task)}
                         >
@@ -1227,29 +1333,29 @@ function App() {
                           title={
                             task.gameExe
                               ? task.enabled
-                                ? "暂停由游戏进程触发的自动归档"
-                                : "启用由游戏进程触发的自动归档"
+                                ? t("暂停由游戏进程触发的自动归档")
+                                : t("启用由游戏进程触发的自动归档")
                               : task.enabled
-                                ? "暂停定时归档"
-                                : "启用定时归档"
+                                ? t("暂停定时归档")
+                                : t("启用定时归档")
                           }
                           onClick={() => void toggleTask(task)}
                         >
                           {task.enabled ? (
                             <>
                               <Pause size={14} />
-                              {task.gameExe ? "暂停自动" : "暂停定时"}
+                              {task.gameExe ? t("暂停自动") : t("暂停定时")}
                             </>
                           ) : (
                             <>
                               <Play size={14} />
-                              {task.gameExe ? "启用自动" : "启用定时"}
+                              {task.gameExe ? t("启用自动") : t("启用定时")}
                             </>
                           )}
                         </button>
                         <button
                           className="icon-button"
-                          title="编辑任务"
+                          title={t("编辑任务")}
                           onClick={() =>
                             setDraft({
                               id: task.id,
@@ -1273,11 +1379,14 @@ function App() {
                         </button>
                         <button
                           className="icon-button danger-icon"
-                          title="删除任务"
+                          title={t("删除任务")}
                           onClick={() => {
                             if (
                               window.confirm(
-                                `删除任务“${task.name}”？已生成的归档文件不会删除。`,
+                                t(
+                                  "删除任务“{name}”？已生成的归档文件不会删除。",
+                                  { name: task.name },
+                                ),
                               )
                             )
                               void run(() =>
@@ -1297,7 +1406,7 @@ function App() {
             historyTasks.length === 0 ? (
               <div className="history-empty history-task-empty">
                 <History size={24} />
-                <span>完成的归档会按任务显示在这里</span>
+                <span>{t("完成的归档会按任务显示在这里")}</span>
               </div>
             ) : (
               <div className="history-task-list">
@@ -1316,9 +1425,15 @@ function App() {
                       </span>
                       <span className="history-task-name">
                         <b>{task.name}</b>
-                        <small>最近归档 {formatDate(latest ?? null)}</small>
+                        <small>
+                          {t("最近归档 {date}", {
+                            date: formatDate(latest ?? null, data.language),
+                          })}
+                        </small>
                       </span>
-                      <span className="history-task-count">{count} 条记录</span>
+                      <span className="history-task-count">
+                        {t("{count} 条记录", { count })}
+                      </span>
                       <ChevronRight size={17} />
                     </button>
                     <div className="history-task-shortcuts">
@@ -1326,8 +1441,8 @@ function App() {
                         <button
                           type="button"
                           className="path-open"
-                          title="打开存档源目录"
-                          aria-label="打开存档源目录"
+                          title={t("打开存档源目录")}
+                          aria-label={t("打开存档源目录")}
                           onClick={() => void openFolder(task.sourceDir)}
                         >
                           <Folder size={13} />
@@ -1336,8 +1451,8 @@ function App() {
                       <button
                         type="button"
                         className="path-open"
-                        title="打开该任务的归档文件夹"
-                        aria-label="打开该任务的归档文件夹"
+                        title={t("打开该任务的归档文件夹")}
+                        aria-label={t("打开该任务的归档文件夹")}
                         onClick={() => void openTaskArchive(task.id)}
                       >
                         <Archive size={13} />
@@ -1351,8 +1466,12 @@ function App() {
             <section className="history-panel">
               <div className="history-head">
                 <div>
-                  <h2>归档记录</h2>
-                  <span>共 {selectedHistory.length} 条记录</span>
+                  <h2>{t("归档记录")}</h2>
+                  <span>
+                    {t("共 {count} 条记录", {
+                      count: selectedHistory.length,
+                    })}
+                  </span>
                 </div>
                 <button
                   className="danger-button"
@@ -1360,13 +1479,13 @@ function App() {
                   onClick={() => void clearHistory(historyTaskId ?? undefined)}
                 >
                   <Trash2 size={15} />
-                  清除此任务记录
+                  {t("清除此任务记录")}
                 </button>
               </div>
               {selectedHistory.length === 0 ? (
                 <div className="history-empty">
                   <History size={24} />
-                  <span>这个任务目前没有归档记录</span>
+                  <span>{t("这个任务目前没有归档记录")}</span>
                 </div>
               ) : (
                 selectedHistory.slice(0, visibleHistory).map((item) => (
@@ -1382,11 +1501,11 @@ function App() {
                       {formatSize(item.sizeBytes)}
                     </div>
                     <div className="history-time">
-                      {formatDate(item.createdAt)}
+                      {formatDate(item.createdAt, data.language)}
                     </div>
                     <button
                       className="icon-button"
-                      title="打开归档文件"
+                      title={t("打开归档文件")}
                       onClick={() =>
                         void run(() => invoke("open_archive", { id: item.id }))
                       }
@@ -1395,14 +1514,18 @@ function App() {
                     </button>
                     <button
                       className="icon-button danger-icon"
-                      title="删除归档记录"
-                      aria-label="删除归档记录"
+                      title={t("删除归档记录")}
+                      aria-label={t("删除归档记录")}
                       onClick={() => {
                         if (
                           window.confirm(
                             data.deleteArchiveFile
-                              ? "删除这条记录和磁盘上的 ZIP 文件？此操作无法撤销。"
-                              : "删除这条归档记录？磁盘上的 ZIP 文件会保留。",
+                              ? t(
+                                  "删除这条记录和磁盘上的 ZIP 文件？此操作无法撤销。",
+                                )
+                              : t(
+                                  "删除这条归档记录？磁盘上的 ZIP 文件会保留。",
+                                ),
                           )
                         ) {
                           void run(() =>
@@ -1421,17 +1544,16 @@ function App() {
                   className="text-button"
                   onClick={() => setVisibleHistory((count) => count + 100)}
                 >
-                  加载更多记录
-                </button>
-              )}
+                  {t("加载更多记录")}
+                </button>              )}
             </section>
           ) : (
             <div className="settings-page">
               <section className="settings-section settings-appearance">
                 <div className="settings-section-heading">
                   <div>
-                    <h2>界面缩放</h2>
-                    <p>调整窗口内文字和控件的整体大小</p>
+                    <h2>{t("界面缩放")}</h2>
+                    <p>{t("调整窗口内文字和控件的整体大小")}</p>
                   </div>
                   <output>{data.uiScalePercent}%</output>
                 </div>
@@ -1442,7 +1564,7 @@ function App() {
                   max={125}
                   step={5}
                   value={data.uiScalePercent}
-                  aria-label="界面缩放"
+                  aria-label={t("界面缩放")}
                   disabled={loading}
                   onChange={(event) =>
                     void changeUiScale(Number(event.target.value))
@@ -1453,15 +1575,39 @@ function App() {
                   <span>125%</span>
                 </div>
               </section>
+              <section className="settings-section settings-language">
+                <div className="settings-section-heading">
+                  <div>
+                    <h2>{t("语言")}</h2>
+                    <p>{t("切换语言后立即生效")}</p>
+                  </div>
+                </div>
+                <div className="field-label settings-language-picker">
+                  {t("界面语言")}
+                  <SelectMenu
+                    label={t("界面语言")}
+                    placeholder={t("请选择")}
+                    value={data.language}
+                    disabled={loading}
+                    options={[
+                      { value: "zh-CN", label: t("简体中文") },
+                      { value: "en", label: t("English") },
+                    ]}
+                    onChange={(next) =>
+                      void changeLanguage(next as Language)
+                    }
+                  />
+                </div>
+              </section>
               <section className="settings-section settings-startup">
                 <div>
-                  <h2>开机自启</h2>
-                  <p>登录 Windows 时在后台启动 GameSave Archiver</p>
+                  <h2>{t("开机自启")}</h2>
+                  <p>{t("登录 Windows 时在后台启动 GameSave Archiver")}</p>
                 </div>
                 <button
                   type="button"
                   role="switch"
-                  aria-label="开机自启"
+                  aria-label={t("开机自启")}
                   aria-checked={data.autostart}
                   disabled={loading}
                   className={`autostart ${data.autostart ? "is-on" : ""}`}
@@ -1474,29 +1620,30 @@ function App() {
                   <span className="switch" aria-hidden="true">
                     <i />
                   </span>
-                  {data.autostart ? "已开启" : "已关闭"}
+                  {data.autostart ? t("已开启") : t("已关闭")}
                 </button>
               </section>
               <section className="settings-section settings-delete-records">
                 <div className="settings-section-heading">
                   <div>
-                    <h2>删除归档记录</h2>
+                    <h2>{t("删除归档记录")}</h2>
                     <p>
                       {data.deleteArchiveFile
-                        ? "删除记录时也会删除对应的 ZIP 文件。"
-                        : "删除记录只会移除列表条目，ZIP 文件会保留。"}
+                        ? t("删除记录时也会删除对应的 ZIP 文件。")
+                        : t("删除记录只会移除列表条目，ZIP 文件会保留。")}
                     </p>
                   </div>
                 </div>
                 <div className="field-label">
-                  删除方式
+                  {t("删除方式")}
                   <SelectMenu
-                    label="删除方式"
+                    label={t("删除方式")}
+                    placeholder={t("请选择")}
                     value={data.deleteArchiveFile ? "file" : "record"}
                     disabled={loading}
                     options={[
-                      { value: "record", label: "仅删除记录，保留 ZIP" },
-                      { value: "file", label: "删除记录并删除 ZIP" },
+                      { value: "record", label: t("仅删除记录，保留 ZIP") },
+                      { value: "file", label: t("删除记录并删除 ZIP") },
                     ]}
                     onChange={(next) =>
                       void run(() =>
@@ -1514,8 +1661,8 @@ function App() {
               >
                 <div className="settings-section-heading">
                   <div>
-                    <h2>归档预设</h2>
-                    <p>为不同游戏设置并复用目录和保留规则</p>
+                    <h2>{t("归档预设")}</h2>
+                    <p>{t("为不同游戏设置并复用目录和保留规则")}</p>
                   </div>
                   <button
                     type="button"
@@ -1526,23 +1673,24 @@ function App() {
                     }}
                   >
                     <Plus size={16} />
-                    新建预设
+                    {t("新建预设")}
                   </button>
                 </div>
                 <fieldset disabled={loading || savingSettings}>
                   <div className="field-label settings-preset-picker">
-                    当前预设
+                    {t("当前预设")}
                     <SelectMenu
-                      label="当前预设"
+                      label={t("当前预设")}
+                      placeholder={t("请选择")}
                       value={presetId ?? ""}
                       options={[
-                        { value: "", label: "默认预设" },
+                        { value: "", label: t("默认预设") },
                         ...data.archivePresets.map((preset) => ({
                           value: preset.id,
                           label: preset.name,
                         })),
                         ...(presetId && !selectedPreset
-                          ? [{ value: presetId, label: "新预设" }]
+                          ? [{ value: presetId, label: t("新预设") }]
                           : []),
                       ]}
                       onChange={(next) => selectPreset(next || null)}
@@ -1550,7 +1698,7 @@ function App() {
                   </div>
                   {presetId && (
                     <label className="field-label">
-                      预设名称
+                      {t("预设名称")}
                       <input
                         required
                         value={presetName}
@@ -1562,37 +1710,38 @@ function App() {
                     </label>
                   )}
                   <label className="field-label">
-                    归档目录
+                    {t("归档目录")}
                     <div className="path-input">
                       <input
                         value={displayedSettings.archiveDir}
                         onChange={(event) =>
                           editSettings({ archiveDir: event.target.value })
                         }
-                        placeholder="选择全局归档目录"
+                        placeholder={t("选择全局归档目录")}
                       />
                       <button
                         type="button"
                         onClick={() => void chooseDefaultFolder()}
                       >
                         <FolderOpen size={16} />
-                        浏览
+                        {t("浏览")}
                       </button>
                     </div>
                   </label>
                   <ArchiveLimitFields
                     value={displayedSettings}
                     onChange={editSettings}
+                    t={t}
                   />
                   <div className="modal-footer">
                     {settingsSaved && (
                       <span className="settings-feedback" role="status">
-                        已保存
+                        {t("已保存")}
                       </span>
                     )}
                     <button type="submit" className="primary-button">
                       <Check size={16} />
-                      保存预设
+                      {t("保存预设")}
                     </button>
                   </div>
                 </fieldset>
@@ -1600,17 +1749,19 @@ function App() {
               <section className="settings-section settings-about">
                 <div className="settings-section-heading">
                   <div>
-                    <h2>关于</h2>
-                    <p>版本信息与项目仓库</p>
+                    <h2>{t("关于")}</h2>
+                    <p>{t("版本信息与项目仓库")}</p>
                   </div>
                 </div>
                 <div className="about-rows">
                   <div className="about-row">
-                    <span>版本号</span>
-                    <strong>{appVersion ? `v${appVersion}` : "未知"}</strong>
+                    <span>{t("版本号")}</span>
+                    <strong>
+                      {appVersion ? `v${appVersion}` : t("未知")}
+                    </strong>
                   </div>
                   <div className="about-row">
-                    <span>GitHub 仓库</span>
+                    <span>GitHub</span>
                     <button
                       type="button"
                       className="about-link"
@@ -1626,8 +1777,8 @@ function App() {
           )}
 
           <footer className="page-footer">
-            <span>GameSave Archiver 会在后台持续运行</span>
-            <span>任务配置保存在本机</span>
+            <span>{t("GameSave Archiver 会在后台持续运行")}</span>
+            <span>{t("任务配置保存在本机")}</span>
           </footer>
         </div>
       </main>
@@ -1650,10 +1801,10 @@ function App() {
                 </div>
                 <h2>
                   {data.tasks.some((task) => task.id === draft.id)
-                    ? "编辑归档任务"
-                    : "新建归档任务"}
+                    ? t("编辑归档任务")
+                    : t("新建归档任务")}
                 </h2>
-                <p>配置存档来源和自动归档方式</p>
+                <p>{t("配置存档来源和自动归档方式")}</p>
               </div>
               <button
                 type="button"
@@ -1664,7 +1815,7 @@ function App() {
               </button>
             </div>
             <label className="field-label">
-              任务名称
+              {t("任务名称")}
               <input
                 required
                 autoFocus
@@ -1672,13 +1823,13 @@ function App() {
                 onChange={(event) =>
                   setDraft({ ...draft, name: event.target.value })
                 }
-                placeholder="例如：艾尔登法环"
+                placeholder={t("例如：艾尔登法环")}
               />
             </label>
             <label className="field-label">
-              存档源目录
+              {t("存档源目录")}
               {draft.sourceFiles.length > 0 && (
-                <span className="field-hint inline-hint">（可选）</span>
+                <span className="field-hint inline-hint">{t("（可选）")}</span>
               )}
               <div className="path-input">
                 <input
@@ -1687,25 +1838,27 @@ function App() {
                   onChange={(event) =>
                     setDraft({ ...draft, sourceDir: event.target.value })
                   }
-                  placeholder="选择游戏存档所在文件夹"
+                  placeholder={t("选择游戏存档所在文件夹")}
                 />
                 <button
                   type="button"
                   onClick={() => void chooseFolder("sourceDir")}
                 >
                   <FolderOpen size={16} />
-                  浏览
+                  {t("浏览")}
                 </button>
               </div>
               <small className="field-hint">
-                整个文件夹会被归档。也可以不选文件夹，只添加下方的个别文件。
+                {t(
+                  "整个文件夹会被归档。也可以不选文件夹，只添加下方的个别文件。",
+                )}
               </small>
             </label>
             <div className="field-label source-files-field">
-              指定归档文件（可选）
+              {t("指定归档文件（可选）")}
               <div className="source-files-head">
                 <small className="field-hint">
-                  可添加文件夹之外、或需要单独确认的个别文件。
+                  {t("可添加文件夹之外、或需要单独确认的个别文件。")}
                 </small>
                 <button
                   type="button"
@@ -1713,7 +1866,7 @@ function App() {
                   onClick={() => void chooseSourceFiles()}
                 >
                   <File size={14} />
-                  选择文件
+                  {t("选择文件")}
                 </button>
               </div>
               {draft.sourceFiles.length > 0 && (
@@ -1725,8 +1878,8 @@ function App() {
                       <button
                         type="button"
                         className="source-file-remove"
-                        title="移除这个文件"
-                        aria-label={`移除 ${file}`}
+                        title={t("移除这个文件")}
+                        aria-label={t("移除 {file}", { file })}
                         onClick={() =>
                           setDraft({
                             ...draft,
@@ -1751,16 +1904,17 @@ function App() {
                   setDraft({ ...draft, followGlobal: event.target.checked })
                 }
               />
-              跟随全局配置
+              {t("跟随全局配置")}
             </label>
             {draft.followGlobal && (
               <div className="field-label">
-                归档预设
+                {t("归档预设")}
                 <SelectMenu
-                  label="归档预设"
+                  label={t("归档预设")}
+                  placeholder={t("请选择")}
                   value={draft.presetId ?? ""}
                   options={[
-                    { value: "", label: "默认预设" },
+                    { value: "", label: t("默认预设") },
                     ...data.archivePresets.map((preset) => ({
                       value: preset.id,
                       label: preset.name,
@@ -1775,7 +1929,9 @@ function App() {
             {draft.followGlobal &&
               !effectiveSettings(draft).archiveDir.trim() && (
                 <div className="inline-warning" role="status">
-                  当前预设尚未设置归档目录。点击保存后会弹出目录选择框。
+                  {t(
+                    "当前预设尚未设置归档目录。点击保存后会弹出目录选择框。",
+                  )}
                 </div>
               )}
             <fieldset
@@ -1783,7 +1939,7 @@ function App() {
               disabled={draft.followGlobal}
             >
               <label className="field-label">
-                归档保存目录
+                {t("归档保存目录")}
                 <div className="path-input">
                   <input
                     required
@@ -1791,39 +1947,40 @@ function App() {
                     onChange={(event) =>
                       setDraft({ ...draft, archiveDir: event.target.value })
                     }
-                    placeholder="选择 ZIP 归档的保存位置"
+                    placeholder={t("选择 ZIP 归档的保存位置")}
                   />
                   <button
                     type="button"
                     onClick={() => void chooseFolder("archiveDir")}
                   >
                     <FolderOpen size={16} />
-                    浏览
+                    {t("浏览")}
                   </button>
                 </div>
               </label>
               <ArchiveLimitFields
                 value={effectiveSettings(draft)}
                 onChange={(changes) => setDraft({ ...draft, ...changes })}
+                t={t}
               />
             </fieldset>
             <label className="field-label">
-              跟随游戏启动（可选）
+              {t("跟随游戏启动（可选）")}
               <div className="path-input">
                 <input
                   value={draft.gameExe ?? ""}
                   onChange={(event) =>
                     setDraft({ ...draft, gameExe: event.target.value || null })
                   }
-                  placeholder="选择游戏 .exe，留空则按间隔归档"
+                  placeholder={t("选择游戏 .exe，留空则按间隔归档")}
                 />
                 <button type="button" onClick={() => void chooseGame()}>
                   <Gamepad2 size={16} />
-                  选择程序
+                  {t("选择程序")}
                 </button>
               </div>
               <small className="field-hint">
-                检测到游戏运行时开始归档，游戏退出后再保存一份。
+                {t("检测到游戏运行时开始归档，游戏退出后再保存一份。")}
               </small>
             </label>
             {taskError && (
@@ -1837,11 +1994,11 @@ function App() {
                 className="secondary-button"
                 onClick={() => setDraft(null)}
               >
-                取消
+                {t("取消")}
               </button>
               <button type="submit" className="primary-button">
                 <Check size={16} />
-                保存任务
+                {t("保存任务")}
               </button>
             </div>
           </form>
@@ -1871,14 +2028,16 @@ function App() {
                 <div className="modal-icon">
                   <FolderOpen size={19} />
                 </div>
-                <h2 id="archive-directory-title">需要选择归档目录</h2>
-                <p>当前预设没有归档目录。选择一个文件夹后即可保存任务。</p>
+                <h2 id="archive-directory-title">
+                  {t("需要选择归档目录")}
+                </h2>
+                <p>{t("当前预设没有归档目录。选择一个文件夹后即可保存任务。")}</p>
               </div>
               <button
                 type="button"
                 className="close-modal"
                 disabled={choosingArchiveDirectory}
-                aria-label="关闭"
+                aria-label={t("关闭")}
                 onClick={() => {
                   setShowArchiveDirectoryPrompt(false);
                   setTaskError("");
@@ -1902,7 +2061,7 @@ function App() {
                   setTaskError("");
                 }}
               >
-                返回任务
+                {t("返回任务")}
               </button>
               <button
                 type="button"
@@ -1915,7 +2074,7 @@ function App() {
                 ) : (
                   <FolderOpen size={16} />
                 )}
-                选择目录
+                {t("选择目录")}
               </button>
             </div>
           </section>

@@ -1,6 +1,6 @@
 [package]
 name = "gamesave_archiver"
-version = "0.5.1"
+version = "0.6.0"
 description = "Scheduled game save archiver for Windows"
 authors = ["Tangerine"]
 edition = "2024"
@@ -32,6 +32,7 @@ walkdir = "2"
 uuid = { version = "1", features = ["v4", "serde"] }
 zip = { version = "2", default-features = false, features = ["deflate"] }
 tempfile = "3"
+sys-locale = "0.3"
 
 [target.'cfg(windows)'.dependencies]
 # Portable builds have no Start Menu registration, so the app identifier used by

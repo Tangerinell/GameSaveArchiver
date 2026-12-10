@@ -3,7 +3,10 @@ use std::{
     fs::{self, File},
     io::{Read, Seek, Write},
     path::{Path, PathBuf},
-    sync::Mutex,
+    sync::{
+        Mutex,
+        atomic::{AtomicU8, Ordering},
+    },
     thread,
     time::{Duration, Instant},
 };
@@ -26,6 +29,50 @@ use zip::{CompressionMethod, ZipArchive, ZipWriter, write::SimpleFileOptions};
 
 const TASK_MARKER: &str = ".gamesave-task";
 const LEGACY_TASK_MARKER: &str = ".savebackup-task";
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+enum Language {
+    #[default]
+    #[serde(rename = "zh-CN")]
+    ZhCn,
+    #[serde(rename = "en")]
+    En,
+}
+
+static LANGUAGE: AtomicU8 = AtomicU8::new(0);
+
+fn language() -> Language {
+    if LANGUAGE.load(Ordering::Relaxed) == 1 {
+        Language::En
+    } else {
+        Language::ZhCn
+    }
+}
+
+fn set_language_value(language: Language) {
+    LANGUAGE.store(
+        if language == Language::En { 1 } else { 0 },
+        Ordering::Relaxed,
+    );
+}
+
+fn detect_system_language() -> Language {
+    match sys_locale::get_locale() {
+        Some(locale) if locale.to_ascii_lowercase().starts_with("zh") => Language::ZhCn,
+        Some(_) => Language::En,
+        None => Language::ZhCn,
+    }
+}
+
+macro_rules! msg {
+    ($zh:expr, $en:expr $(, $args:expr)* $(,)?) => {
+        if language() == Language::En {
+            format!($en $(, $args)*)
+        } else {
+            format!($zh $(, $args)*)
+        }
+    };
+}
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -66,9 +113,15 @@ impl LimitWarning {
             limit,
             paused,
             message: if paused {
-                format!("已达到归档份数上限（{limit} 份），任务已自动暂停。")
+                msg!(
+                    "已达到归档份数上限（{limit} 份），任务已自动暂停。",
+                    "Archive count limit reached ({limit} archives). The task was paused automatically."
+                )
             } else {
-                format!("已达到归档份数上限（{limit} 份），如不处理，最早期的存档将被覆盖。")
+                msg!(
+                    "已达到归档份数上限（{limit} 份），如不处理，最早期的存档将被覆盖。",
+                    "Archive count limit reached ({limit} archives). Older archives will be overwritten if no action is taken."
+                )
             },
             created_at: Utc::now(),
         }
@@ -82,13 +135,15 @@ impl LimitWarning {
             limit,
             paused,
             message: if paused {
-                format!(
+                msg!(
                     "已达到归档总大小上限（{} MiB），任务已自动暂停。",
+                    "Archive size limit reached ({} MiB). The task was paused automatically.",
                     task.retention_size_mib
                 )
             } else {
-                format!(
+                msg!(
                     "已达到归档总大小上限（{} MiB），如不处理，最早期的存档将被覆盖。",
+                    "Archive size limit reached ({} MiB). Older archives will be overwritten if no action is taken.",
                     task.retention_size_mib
                 )
             },
@@ -196,6 +251,8 @@ struct AppData {
     ui_scale_percent: u16,
     #[serde(default)]
     delete_archive_file: bool,
+    #[serde(default)]
+    language: Language,
 }
 
 impl Default for AppData {
@@ -208,6 +265,7 @@ impl Default for AppData {
             archive_presets: Vec::new(),
             ui_scale_percent: default_ui_scale(),
             delete_archive_file: false,
+            language: Language::default(),
         }
     }
 }
@@ -266,19 +324,27 @@ struct AppState {
 
 impl AppState {
     fn save(&self) -> Result<(), String> {
-        let data = self.data.lock().map_err(|_| "配置锁定失败".to_string())?;
+        let data = self
+            .data
+            .lock()
+            .map_err(|_| msg!("配置锁定失败", "Configuration lock failed"))?;
         self.write_data(&data)
     }
 
     fn write_data(&self, data: &AppData) -> Result<(), String> {
         let bytes = serde_json::to_vec_pretty(data).map_err(|e| e.to_string())?;
-        let parent = self.file.parent().ok_or("配置目录无效")?;
-        fs::create_dir_all(parent).map_err(|e| format!("无法创建配置目录：{e}"))?;
-        let mut temp = NamedTempFile::new_in(parent).map_err(|e| format!("无法写入配置：{e}"))?;
+        let parent = self
+            .file
+            .parent()
+            .ok_or_else(|| msg!("配置目录无效", "Invalid configuration directory"))?;
+        fs::create_dir_all(parent)
+            .map_err(|e| msg!("无法创建配置目录：{e}", "Cannot create configuration directory: {e}"))?;
+        let mut temp = NamedTempFile::new_in(parent)
+            .map_err(|e| msg!("无法写入配置：{e}", "Cannot write configuration: {e}"))?;
         temp.write_all(&bytes)
-            .map_err(|e| format!("无法写入配置：{e}"))?;
+            .map_err(|e| msg!("无法写入配置：{e}", "Cannot write configuration: {e}"))?;
         temp.persist(&self.file)
-            .map_err(|e| format!("无法保存配置：{}", e.error))?;
+            .map_err(|e| msg!("无法保存配置：{}", "Cannot save configuration: {}", e.error))?;
         Ok(())
     }
 }
@@ -294,6 +360,7 @@ struct ViewState {
     archive_presets: Vec<ArchivePreset>,
     ui_scale_percent: u16,
     delete_archive_file: bool,
+    language: Language,
     game_running: HashMap<String, bool>,
     task_archive_dirs: HashMap<String, String>,
 }
@@ -325,11 +392,14 @@ fn show_window(app: AppHandle) {
 
 #[tauri::command]
 fn get_state(app: AppHandle, state: State<'_, AppState>) -> Result<ViewState, String> {
-    let data = state.data.lock().map_err(|_| "配置锁定失败".to_string())?;
+    let data = state
+        .data
+        .lock()
+        .map_err(|_| msg!("配置锁定失败", "Configuration lock failed"))?;
     let game_running = state
         .game_running
         .lock()
-        .map_err(|_| "进程状态锁定失败".to_string())?
+        .map_err(|_| msg!("进程状态锁定失败", "Process state lock failed"))?
         .clone();
     let autostart = app.autolaunch().is_enabled().unwrap_or(false);
     let task_archive_dirs = data
@@ -356,6 +426,7 @@ fn get_state(app: AppHandle, state: State<'_, AppState>) -> Result<ViewState, St
         archive_presets: data.archive_presets.clone(),
         ui_scale_percent: data.ui_scale_percent,
         delete_archive_file: data.delete_archive_file,
+        language: data.language,
         game_running,
         task_archive_dirs,
     })
@@ -364,9 +435,15 @@ fn get_state(app: AppHandle, state: State<'_, AppState>) -> Result<ViewState, St
 #[tauri::command]
 fn set_ui_scale(scale: u16, state: State<'_, AppState>) -> Result<(), String> {
     if !(80..=125).contains(&scale) || scale % 5 != 0 {
-        return Err("缩放比例须为 80% 到 125%，每次调整 5%".into());
+        return Err(msg!(
+            "缩放比例须为 80% 到 125%，每次调整 5%",
+            "Scale must be between 80% and 125% in steps of 5%"
+        ));
     }
-    let mut data = state.data.lock().map_err(|_| "配置锁定失败".to_string())?;
+    let mut data = state
+        .data
+        .lock()
+        .map_err(|_| msg!("配置锁定失败", "Configuration lock failed"))?;
     let previous = std::mem::replace(&mut data.ui_scale_percent, scale);
     if let Err(error) = state.write_data(&data) {
         data.ui_scale_percent = previous;
@@ -377,7 +454,10 @@ fn set_ui_scale(scale: u16, state: State<'_, AppState>) -> Result<(), String> {
 
 #[tauri::command]
 fn set_delete_archive_file(delete_file: bool, state: State<'_, AppState>) -> Result<(), String> {
-    let mut data = state.data.lock().map_err(|_| "配置锁定失败".to_string())?;
+    let mut data = state
+        .data
+        .lock()
+        .map_err(|_| msg!("配置锁定失败", "Configuration lock failed"))?;
     let previous = std::mem::replace(&mut data.delete_archive_file, delete_file);
     if let Err(error) = state.write_data(&data) {
         data.delete_archive_file = previous;
@@ -395,9 +475,15 @@ fn set_archive_defaults(
 ) -> Result<(), String> {
     validate_archive_limits(defaults.interval_value, defaults.retention_count)?;
     if !defaults.archive_dir.trim().is_empty() && !Path::new(&defaults.archive_dir).is_absolute() {
-        return Err("默认归档目录须为绝对路径".into());
+        return Err(msg!(
+            "默认归档目录须为绝对路径",
+            "The default archive directory must be an absolute path"
+        ));
     }
-    let mut data = state.data.lock().map_err(|_| "配置锁定失败".to_string())?;
+    let mut data = state
+        .data
+        .lock()
+        .map_err(|_| msg!("配置锁定失败", "Configuration lock failed"))?;
     let previous_dir = match preset_id.as_ref() {
         Some(id) => data
             .archive_presets
@@ -414,20 +500,20 @@ fn set_archive_defaults(
         {
             let source = task.source_dir.trim();
             archive_paths((!source.is_empty()).then_some(source), &defaults.archive_dir)
-                .map_err(|error| format!("任务“{}”：{error}", task.name))?;
+                .map_err(|error| msg!("任务“{}”：{error}", "Task \"{}\": {error}", task.name))?;
         }
     }
     if let Some(id) = preset_id {
         let name = name.as_deref().unwrap_or_default().trim();
         if name.is_empty() {
-            return Err("请填写预设名称".into());
+            return Err(msg!("请填写预设名称", "Please enter a preset name"));
         }
         if data
             .archive_presets
             .iter()
             .any(|preset| preset.id != id && preset.name == name)
         {
-            return Err("已有同名预设".into());
+            return Err(msg!("已有同名预设", "A preset with this name already exists"));
         }
         let previous = data.archive_presets.clone();
         let preset = ArchivePreset {
@@ -460,17 +546,23 @@ fn set_archive_defaults(
 
 fn validate_archive_limits(interval: u32, retention: u32) -> Result<(), String> {
     if interval == 0 {
-        return Err("归档间隔至少为 1 个所选单位".into());
+        return Err(msg!(
+            "归档间隔至少为 1 个所选单位",
+            "The archive interval must be at least 1 of the selected unit"
+        ));
     }
     if retention == 0 {
-        return Err("至少保留 1 份归档".into());
+        return Err(msg!("至少保留 1 份归档", "Keep at least 1 archive"));
     }
     Ok(())
 }
 
 #[tauri::command]
 fn set_theme(theme: Theme, state: State<'_, AppState>) -> Result<(), String> {
-    let mut data = state.data.lock().map_err(|_| "配置锁定失败".to_string())?;
+    let mut data = state
+        .data
+        .lock()
+        .map_err(|_| msg!("配置锁定失败", "Configuration lock failed"))?;
     data.theme = theme;
     drop(data);
     state.save()
@@ -482,27 +574,39 @@ fn save_task_inner(
     state: &AppState,
 ) -> Result<(), String> {
     if task.name.trim().is_empty() {
-        return Err("请填写任务名称".into());
+        return Err(msg!("请填写任务名称", "Please enter a task name"));
     }
     if task.source_dir.trim().is_empty() && task.source_files.is_empty() {
-        return Err("请选择存档源目录，或至少添加一个归档文件".into());
+        return Err(msg!(
+            "请选择存档源目录，或至少添加一个归档文件",
+            "Choose a save source folder or add at least one file"
+        ));
     }
     for file in &task.source_files {
         if !Path::new(file).is_file() {
-            return Err(format!("归档文件不存在或无法访问：{file}"));
+            return Err(msg!(
+                "归档文件不存在或无法访问：{file}",
+                "Archive file does not exist or cannot be accessed: {file}"
+            ));
         }
     }
     if let Some(game_exe) = &task.game_exe {
         if !game_exe.is_empty() && !Path::new(game_exe).is_file() {
-            return Err("游戏程序路径无效".into());
+            return Err(msg!("游戏程序路径无效", "Invalid game executable path"));
         }
     }
 
-    let mut data = state.data.lock().map_err(|_| "配置锁定失败".to_string())?;
+    let mut data = state
+        .data
+        .lock()
+        .map_err(|_| msg!("配置锁定失败", "Configuration lock failed"))?;
     let mut updated = data.clone();
     if let Some(directory) = picked_archive_dir {
         if !task.follow_global || !Path::new(&directory).is_absolute() {
-            return Err("选择的归档目录无效".into());
+            return Err(msg!(
+                "选择的归档目录无效",
+                "The selected archive directory is invalid"
+            ));
         }
         match task.preset_id.as_deref() {
             Some(id) => {
@@ -510,7 +614,12 @@ fn save_task_inner(
                     .archive_presets
                     .iter_mut()
                     .find(|preset| preset.id == id)
-                    .ok_or("找不到所选归档预设")?;
+                    .ok_or_else(|| {
+                        msg!(
+                            "找不到所选归档预设",
+                            "The selected archive preset was not found"
+                        )
+                    })?;
                 preset.defaults.archive_dir.clone_from(&directory);
             }
             None => updated.archive_defaults.archive_dir.clone_from(&directory),
@@ -525,7 +634,10 @@ fn save_task_inner(
                 .any(|preset| &preset.id == id)
         })
     {
-        return Err("找不到所选预设".into());
+        return Err(msg!(
+            "找不到所选预设",
+            "The selected preset was not found"
+        ));
     }
     let effective = task.clone().with_defaults(&updated);
     validate_archive_limits(effective.interval_value, effective.retention_count)?;
@@ -567,12 +679,15 @@ fn save_task_with_archive_directory(
 
 #[tauri::command]
 fn set_task_enabled(id: String, enabled: bool, state: State<'_, AppState>) -> Result<(), String> {
-    let mut data = state.data.lock().map_err(|_| "配置锁定失败".to_string())?;
+    let mut data = state
+        .data
+        .lock()
+        .map_err(|_| msg!("配置锁定失败", "Configuration lock failed"))?;
     let task = data
         .tasks
         .iter_mut()
         .find(|task| task.id == id)
-        .ok_or("找不到该任务")?;
+        .ok_or_else(|| msg!("找不到该任务", "Task not found"))?;
     task.enabled = enabled;
     drop(data);
     state.save()
@@ -580,12 +695,15 @@ fn set_task_enabled(id: String, enabled: bool, state: State<'_, AppState>) -> Re
 
 #[tauri::command]
 fn dismiss_limit_warning(id: String, state: State<'_, AppState>) -> Result<(), String> {
-    let mut data = state.data.lock().map_err(|_| "配置锁定失败".to_string())?;
+    let mut data = state
+        .data
+        .lock()
+        .map_err(|_| msg!("配置锁定失败", "Configuration lock failed"))?;
     let task = data
         .tasks
         .iter_mut()
         .find(|task| task.id == id)
-        .ok_or("找不到该任务")?;
+        .ok_or_else(|| msg!("找不到该任务", "Task not found"))?;
     task.limit_warning = None;
     drop(data);
     state.save()
@@ -593,7 +711,10 @@ fn dismiss_limit_warning(id: String, state: State<'_, AppState>) -> Result<(), S
 
 #[tauri::command]
 fn delete_task(id: String, state: State<'_, AppState>) -> Result<(), String> {
-    let mut data = state.data.lock().map_err(|_| "配置锁定失败".to_string())?;
+    let mut data = state
+        .data
+        .lock()
+        .map_err(|_| msg!("配置锁定失败", "Configuration lock failed"))?;
     data.tasks.retain(|task| task.id != id);
     drop(data);
     state.save()
@@ -606,18 +727,26 @@ fn archive_now(id: String, app: AppHandle) -> Result<ArchiveRecord, String> {
 
 #[tauri::command]
 fn delete_archive_record(id: String, state: State<'_, AppState>) -> Result<(), String> {
-    let mut data = state.data.lock().map_err(|_| "配置锁定失败".to_string())?;
+    let mut data = state
+        .data
+        .lock()
+        .map_err(|_| msg!("配置锁定失败", "Configuration lock failed"))?;
     if data.delete_archive_file {
         let path = data
             .history
             .iter()
             .find(|record| record.id == id)
             .map(|record| PathBuf::from(&record.path))
-            .ok_or("找不到这条归档记录")?;
+            .ok_or_else(|| msg!("找不到这条归档记录", "Archive record not found"))?;
         match fs::remove_file(path) {
             Ok(()) => {}
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-            Err(error) => return Err(format!("无法删除 ZIP 文件：{error}")),
+            Err(error) => {
+                return Err(msg!(
+                    "无法删除 ZIP 文件：{error}",
+                    "Cannot delete ZIP file: {error}"
+                ));
+            }
         }
     }
     data.history.retain(|record| record.id != id);
@@ -630,7 +759,10 @@ fn delete_archive_records(
     task_id: Option<String>,
     state: State<'_, AppState>,
 ) -> Result<DeleteHistoryResult, String> {
-    let mut data = state.data.lock().map_err(|_| "配置锁定失败".to_string())?;
+    let mut data = state
+        .data
+        .lock()
+        .map_err(|_| msg!("配置锁定失败", "Configuration lock failed"))?;
     let selected: Vec<_> = data
         .history
         .iter()
@@ -651,7 +783,7 @@ fn delete_archive_records(
                 Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
                     removed_ids.insert(record.id.clone());
                 }
-                Err(error) => failed_files.push(format!("{}：{error}", record.path)),
+                Err(error) => failed_files.push(format!("{}: {error}", record.path)),
             }
         } else {
             removed_ids.insert(record.id.clone());
@@ -686,14 +818,15 @@ fn shell_path(path: &Path) -> String {
 fn open_folder(path: String, app: AppHandle) -> Result<(), String> {
     let path = PathBuf::from(path);
     if !path.is_dir() {
-        return Err(format!(
+        return Err(msg!(
             "目录已移走、删除或暂时无法访问：{}",
+            "The folder was moved, deleted, or is temporarily unavailable: {}",
             path.display()
         ));
     }
     app.opener()
         .open_path(shell_path(&path), None::<&str>)
-        .map_err(|e| format!("无法打开目录：{e}"))
+        .map_err(|e| msg!("无法打开目录：{e}", "Cannot open folder: {e}"))
 }
 
 #[tauri::command]
@@ -703,46 +836,61 @@ fn open_task_archive_dir(
     state: State<'_, AppState>,
 ) -> Result<(), String> {
     let task = {
-        let data = state.data.lock().map_err(|_| "配置锁定失败".to_string())?;
+        let data = state
+            .data
+            .lock()
+            .map_err(|_| msg!("配置锁定失败", "Configuration lock failed"))?;
         data.tasks
             .iter()
             .find(|task| task.id == id)
             .cloned()
-            .ok_or("找不到这个任务")?
+            .ok_or_else(|| msg!("找不到这个任务", "Task not found"))?
             .with_defaults(&data)
     };
     if task.archive_dir.trim().is_empty() {
-        return Err("这个任务还没有归档目录".into());
+        return Err(msg!(
+            "这个任务还没有归档目录",
+            "This task does not have an archive directory yet"
+        ));
     }
-    fs::create_dir_all(&task.archive_dir).map_err(|e| format!("无法创建归档目录：{e}"))?;
-    let target =
-        fs::canonicalize(&task.archive_dir).map_err(|e| format!("归档目录无效：{e}"))?;
-    let folder =
-        task_archive_dir(&target, &task).map_err(|e| format!("无法创建任务归档文件夹：{e}"))?;
+    fs::create_dir_all(&task.archive_dir)
+        .map_err(|e| msg!("无法创建归档目录：{e}", "Cannot create archive directory: {e}"))?;
+    let target = fs::canonicalize(&task.archive_dir)
+        .map_err(|e| msg!("归档目录无效：{e}", "Invalid archive directory: {e}"))?;
+    let folder = task_archive_dir(&target, &task).map_err(|e| {
+        msg!(
+            "无法创建任务归档文件夹：{e}",
+            "Cannot create the task archive folder: {e}"
+        )
+    })?;
     app.opener()
         .open_path(shell_path(&folder), None::<&str>)
-        .map_err(|e| format!("无法打开目录：{e}"))
+        .map_err(|e| msg!("无法打开目录：{e}", "Cannot open folder: {e}"))
 }
 
 #[tauri::command]
 fn open_archive(id: String, app: AppHandle, state: State<'_, AppState>) -> Result<(), String> {
     let path = {
-        let data = state.data.lock().map_err(|_| "配置锁定失败".to_string())?;
+        let data = state
+            .data
+            .lock()
+            .map_err(|_| msg!("配置锁定失败", "Configuration lock failed"))?;
         data.history
             .iter()
             .find(|record| record.id == id)
             .map(|record| PathBuf::from(&record.path))
-            .ok_or("找不到这条归档记录")?
+            .ok_or_else(|| msg!("找不到这条归档记录", "Archive record not found"))?
     };
     if !path.is_file() {
-        return Err(format!(
+        return Err(msg!(
             "归档文件已移走、删除或暂时无法访问：{}",
+            "The archive file was moved, deleted, or is temporarily unavailable: {}",
             path.display()
         ));
     }
     app.opener()
         .open_path(shell_path(&path), None::<&str>)
-        .map_err(|e| format!("无法打开归档文件：{e}"))
+        .map_err(|e| msg!("无法打开归档文件：{e}", "Cannot open archive file: {e}"))
 }
 
 #[tauri::command]
@@ -750,11 +898,11 @@ fn set_autostart(enabled: bool, app: AppHandle) -> Result<(), String> {
     if enabled {
         app.autolaunch()
             .enable()
-            .map_err(|e| format!("无法启用开机自启：{e}"))
+            .map_err(|e| msg!("无法启用开机自启：{e}", "Cannot enable startup at sign-in: {e}"))
     } else {
         app.autolaunch()
             .disable()
-            .map_err(|e| format!("无法关闭开机自启：{e}"))
+            .map_err(|e| msg!("无法关闭开机自启：{e}", "Cannot disable startup at sign-in: {e}"))
     }
 }
 
@@ -770,13 +918,15 @@ fn process_matches(system: &System, exe_path: &str) -> bool {
 fn send_limit_notification(app: &AppHandle, task: &ArchiveTask, warning: &LimitWarning) {
     let title = format!("GameSave Archiver · {}", task.name);
     let body = if warning.paused {
-        format!(
+        msg!(
             "{} 请清理旧归档、调整上限，或改为覆盖最早的归档后重新启用。",
+            "{} Clean up old archives, raise the limits, or switch to overwriting the oldest archive before re-enabling the task.",
             warning.message
         )
     } else {
-        format!(
+        msg!(
             "{} 任务仍在继续归档。如需保留，请清理旧归档或调高上限。",
+            "{} The task is still archiving. Clean up old archives or raise the limits to keep them.",
             warning.message
         )
     };
@@ -807,20 +957,23 @@ fn perform_archive(app: &AppHandle, task_id: &str) -> Result<ArchiveRecord, Stri
         let mut busy = state
             .busy
             .lock()
-            .map_err(|_| "归档状态锁定失败".to_string())?;
+            .map_err(|_| msg!("归档状态锁定失败", "Archive state lock failed"))?;
         if !busy.insert(task_id.to_string()) {
-            return Err("该任务正在归档".into());
+            return Err(msg!("该任务正在归档", "This task is already archiving"));
         }
     }
 
     let task = {
-        let data = state.data.lock().map_err(|_| "配置锁定失败".to_string())?;
+        let data = state
+            .data
+            .lock()
+            .map_err(|_| msg!("配置锁定失败", "Configuration lock failed"))?;
         data.tasks
             .iter()
             .find(|task| task.id == task_id)
             .cloned()
             .map(|task| task.with_defaults(&data))
-            .ok_or_else(|| "找不到该任务".to_string())
+            .ok_or_else(|| msg!("找不到该任务", "Task not found"))
     };
     let task = match task {
         Ok(task) => task,
@@ -874,7 +1027,9 @@ fn perform_archive(app: &AppHandle, task_id: &str) -> Result<ArchiveRecord, Stri
                     outcome
                         .limit_warning
                         .map(|warning| warning.message)
-                        .unwrap_or_else(|| "已达到归档上限".into()),
+                        .unwrap_or_else(|| {
+                            msg!("已达到归档上限", "Archive limit reached")
+                        }),
                 );
             }
         }
@@ -902,7 +1057,7 @@ fn perform_archive(app: &AppHandle, task_id: &str) -> Result<ArchiveRecord, Stri
     let _ = state.save();
     match record {
         Some(record) => Ok(record),
-        None => Err(failure.unwrap_or_else(|| "归档失败".into())),
+        None => Err(failure.unwrap_or_else(|| msg!("归档失败", "Archiving failed"))),
     }
 }
 
@@ -938,7 +1093,7 @@ fn task_folder_name(name: &str) -> String {
         })
     });
     if name.is_empty() {
-        "归档任务".into()
+        msg!("归档任务", "Archive task")
     } else if reserved {
         format!("_{name}")
     } else {
@@ -1002,25 +1157,34 @@ fn archive_paths(
     target: &str,
 ) -> Result<(Option<PathBuf>, PathBuf), String> {
     if target.trim().is_empty() {
-        return Err("请先设置归档目录".into());
+        return Err(msg!("请先设置归档目录", "Set an archive directory first"));
     }
     let source = match source.filter(|source| !source.trim().is_empty()) {
         Some(source) => {
-            let source = fs::canonicalize(source).map_err(|e| format!("源目录无效：{e}"))?;
+            let source = fs::canonicalize(source)
+                .map_err(|e| msg!("源目录无效：{e}", "Invalid source directory: {e}"))?;
             if !source.is_dir() {
-                return Err("源路径必须是一个目录".into());
+                return Err(msg!(
+                    "源路径必须是一个目录",
+                    "The source path must be a directory"
+                ));
             }
             Some(source)
         }
         None => None,
     };
-    fs::create_dir_all(target).map_err(|e| format!("无法创建归档目录：{e}"))?;
-    let target = fs::canonicalize(target).map_err(|e| format!("归档目录无效：{e}"))?;
+    fs::create_dir_all(target)
+        .map_err(|e| msg!("无法创建归档目录：{e}", "Cannot create archive directory: {e}"))?;
+    let target = fs::canonicalize(target)
+        .map_err(|e| msg!("归档目录无效：{e}", "Invalid archive directory: {e}"))?;
     if source
         .as_ref()
         .is_some_and(|source| target.starts_with(source))
     {
-        return Err("归档目录不能位于源目录内部".into());
+        return Err(msg!(
+            "归档目录不能位于源目录内部",
+            "The archive directory cannot be inside the source directory"
+        ));
     }
     Ok((source, target))
 }
@@ -1065,7 +1229,7 @@ fn managed_archives(directory: &Path) -> std::io::Result<Vec<(std::ffi::OsString
 fn zip_file_options(metadata: &fs::Metadata) -> Result<SimpleFileOptions, String> {
     let modified = metadata
         .modified()
-        .map_err(|e| format!("读取修改时间失败：{e}"))?;
+        .map_err(|e| msg!("读取修改时间失败：{e}", "Cannot read modification time: {e}"))?;
     let modified: DateTime<Local> = modified.into();
     let zip_time = match modified.year() {
         ..=1979 => zip::DateTime::from_date_and_time(1980, 1, 1, 0, 0, 0),
@@ -1079,7 +1243,7 @@ fn zip_file_options(metadata: &fs::Metadata) -> Result<SimpleFileOptions, String
             modified.second() as u8,
         ),
     }
-    .map_err(|e| format!("转换 ZIP 修改时间失败：{e}"))?;
+    .map_err(|e| msg!("转换 ZIP 修改时间失败：{e}", "Cannot convert ZIP modification time: {e}"))?;
     Ok(SimpleFileOptions::default()
         .compression_method(CompressionMethod::Deflated)
         .large_file(metadata.len() >= u32::MAX as u64)
@@ -1095,13 +1259,14 @@ fn add_zip_path<W: Write + Seek>(
     let options = zip_file_options(metadata)?;
     if metadata.is_dir() {
         zip.add_directory(format!("{name}/"), options)
-            .map_err(|e| format!("写入 ZIP 失败：{e}"))?;
+            .map_err(|e| msg!("写入 ZIP 失败：{e}", "Cannot write ZIP: {e}"))?;
     } else {
         zip.start_file(name, options)
-            .map_err(|e| format!("写入 ZIP 失败：{e}"))?;
-        let mut file =
-            File::open(path).map_err(|e| format!("无法读取文件 {}：{e}", path.display()))?;
-        std::io::copy(&mut file, zip).map_err(|e| format!("归档文件失败：{e}"))?;
+            .map_err(|e| msg!("写入 ZIP 失败：{e}", "Cannot write ZIP: {e}"))?;
+        let mut file = File::open(path)
+            .map_err(|e| msg!("无法读取文件 {}：{e}", "Cannot read file {}: {e}", path.display()))?;
+        std::io::copy(&mut file, zip)
+            .map_err(|e| msg!("归档文件失败：{e}", "Failed to archive file: {e}"))?;
     }
     Ok(())
 }
@@ -1134,9 +1299,10 @@ fn write_archive(task: &ArchiveTask) -> Result<ArchiveWrite, String> {
         (!source.is_empty()).then_some(source),
         &task.archive_dir,
     )?;
-    let task_dir =
-        task_archive_dir(&target, task).map_err(|e| format!("无法创建任务归档目录：{e}"))?;
-    let existing = managed_archives(&task_dir).map_err(|e| format!("无法读取已有归档：{e}"))?;
+    let task_dir = task_archive_dir(&target, task)
+        .map_err(|e| msg!("无法创建任务归档目录：{e}", "Cannot create task archive directory: {e}"))?;
+    let existing = managed_archives(&task_dir)
+        .map_err(|e| msg!("无法读取已有归档：{e}", "Cannot read existing archives: {e}"))?;
     let current_count = existing.len();
     let current_bytes: u64 = existing.iter().map(|(_, _, size)| *size).sum();
 
@@ -1160,12 +1326,14 @@ fn write_archive(task: &ArchiveTask) -> Result<ArchiveWrite, String> {
     let timestamp = Local::now().format("%Y%m%d-%H%M%S-%3f").to_string();
     let filename = format!("{timestamp}.zip");
     let destination = task_dir.join(filename);
-    let temp = NamedTempFile::new_in(&task_dir).map_err(|e| format!("无法创建临时归档：{e}"))?;
+    let temp = NamedTempFile::new_in(&task_dir)
+        .map_err(|e| msg!("无法创建临时归档：{e}", "Cannot create temporary archive: {e}"))?;
     let mut zip = ZipWriter::new(temp);
     let mut names = HashSet::new();
     if let Some(source) = &source {
         for entry in WalkDir::new(source).min_depth(1).follow_links(false) {
-            let entry = entry.map_err(|e| format!("读取源目录失败：{e}"))?;
+            let entry =
+                entry.map_err(|e| msg!("读取源目录失败：{e}", "Cannot read source directory: {e}"))?;
             if entry.file_type().is_symlink() {
                 continue;
             }
@@ -1176,7 +1344,7 @@ fn write_archive(task: &ArchiveTask) -> Result<ArchiveWrite, String> {
             let name = relative.to_string_lossy().replace('\\', "/");
             let metadata = entry
                 .metadata()
-                .map_err(|e| format!("读取文件属性失败：{e}"))?;
+                .map_err(|e| msg!("读取文件属性失败：{e}", "Cannot read file attributes: {e}"))?;
             add_zip_path(&mut zip, entry.path(), &name, &metadata)?;
             if entry.file_type().is_file() {
                 names.insert(name);
@@ -1184,10 +1352,18 @@ fn write_archive(task: &ArchiveTask) -> Result<ArchiveWrite, String> {
         }
     }
     for selected in &task.source_files {
-        let selected = fs::canonicalize(selected)
-            .map_err(|e| format!("无法读取归档文件 {selected}：{e}"))?;
+        let selected = fs::canonicalize(selected).map_err(|e| {
+            msg!(
+                "无法读取归档文件 {selected}：{e}",
+                "Cannot read archive file {selected}: {e}"
+            )
+        })?;
         if !selected.is_file() {
-            return Err(format!("归档文件不存在：{}", selected.display()));
+            return Err(msg!(
+                "归档文件不存在：{}",
+                "Archive file does not exist: {}",
+                selected.display()
+            ));
         }
         let relative = source
             .as_ref()
@@ -1205,12 +1381,15 @@ fn write_archive(task: &ArchiveTask) -> Result<ArchiveWrite, String> {
                 unique_zip_name(&base, &names)
             }
         };
-        let metadata = fs::metadata(&selected).map_err(|e| format!("读取文件属性失败：{e}"))?;
+        let metadata = fs::metadata(&selected)
+            .map_err(|e| msg!("读取文件属性失败：{e}", "Cannot read file attributes: {e}"))?;
         add_zip_path(&mut zip, &selected, &name, &metadata)?;
         names.insert(name);
     }
 
-    let temp = zip.finish().map_err(|e| format!("完成 ZIP 失败：{e}"))?;
+    let temp = zip
+        .finish()
+        .map_err(|e| msg!("完成 ZIP 失败：{e}", "Cannot finalize ZIP: {e}"))?;
     validate_archive(temp.path())?;
     let size_bytes = temp.as_file().metadata().map_err(|e| e.to_string())?.len();
     if task.retention_bytes() > 0 && size_bytes > task.retention_bytes() {
@@ -1221,8 +1400,9 @@ fn write_archive(task: &ArchiveTask) -> Result<ArchiveWrite, String> {
                 true,
             )));
         }
-        return Err(format!(
+        return Err(msg!(
             "单份归档已超过 {} MiB 的容量上限",
+            "A single archive exceeds the {} MiB size limit",
             task.retention_size_mib
         ));
     }
@@ -1238,18 +1418,27 @@ fn write_archive(task: &ArchiveTask) -> Result<ArchiveWrite, String> {
     }
     let temp = temp
         .persist_noclobber(&destination)
-        .map_err(|e| format!("保存 ZIP 失败：{}", e.error))?;
+        .map_err(|e| msg!("保存 ZIP 失败：{}", "Cannot save ZIP: {}", e.error))?;
     drop(temp);
     let cleanup_error = if task.retention_policy == RetentionPolicy::Overwrite {
         prune_archives(&task_dir, &destination, task)
             .err()
-            .map(|e| format!("归档已保存，但清理旧归档失败：{e}"))
+            .map(|e| {
+                msg!(
+                    "归档已保存，但清理旧归档失败：{e}",
+                    "Archive saved, but cleanup of old archives failed: {e}"
+                )
+            })
     } else {
         None
     };
     let (final_count, final_bytes) = if task.retention_policy == RetentionPolicy::Overwrite {
-        let archives = managed_archives(&task_dir)
-            .map_err(|e| format!("归档已保存，但读取归档统计失败：{e}"))?;
+        let archives = managed_archives(&task_dir).map_err(|e| {
+            msg!(
+                "归档已保存，但读取归档统计失败：{e}",
+                "Archive saved, but archive statistics could not be read: {e}"
+            )
+        })?;
         (
             archives.len(),
             archives.iter().map(|(_, _, size)| *size).sum::<u64>(),
@@ -1281,17 +1470,18 @@ fn write_archive(task: &ArchiveTask) -> Result<ArchiveWrite, String> {
 }
 
 fn validate_archive(path: &Path) -> Result<(), String> {
-    let file = File::open(path).map_err(|e| format!("无法校验 ZIP：{e}"))?;
-    let mut archive = ZipArchive::new(file).map_err(|e| format!("ZIP 校验失败：{e}"))?;
+    let file =
+        File::open(path).map_err(|e| msg!("无法校验 ZIP：{e}", "Cannot validate ZIP: {e}"))?;
+    let mut archive = ZipArchive::new(file).map_err(|e| msg!("ZIP 校验失败：{e}", "ZIP validation failed: {e}"))?;
     let mut buffer = [0_u8; 64 * 1024];
     for index in 0..archive.len() {
         let mut entry = archive
             .by_index(index)
-            .map_err(|e| format!("ZIP 校验失败：{e}"))?;
+            .map_err(|e| msg!("ZIP 校验失败：{e}", "ZIP validation failed: {e}"))?;
         if !entry.is_dir() {
             while entry
                 .read(&mut buffer)
-                .map_err(|e| format!("ZIP 数据校验失败：{e}"))?
+                .map_err(|e| msg!("ZIP 数据校验失败：{e}", "ZIP data validation failed: {e}"))?
                 != 0
             {}
         }
@@ -1315,6 +1505,55 @@ fn prune_archives(directory: &Path, newest: &Path, task: &ArchiveTask) -> std::i
             total -= size;
         }
     }
+    Ok(())
+}
+
+fn build_tray_menu(app: &AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
+    let show = MenuItem::with_id(app, "show", msg!("打开主界面", "Open"), true, None::<&str>)?;
+    let pause = MenuItem::with_id(
+        app,
+        "pause",
+        msg!("暂停全部任务", "Pause all tasks"),
+        true,
+        None::<&str>,
+    )?;
+    let resume = MenuItem::with_id(
+        app,
+        "resume",
+        msg!("恢复全部任务", "Resume all tasks"),
+        true,
+        None::<&str>,
+    )?;
+    let quit = MenuItem::with_id(app, "quit", msg!("退出", "Quit"), true, None::<&str>)?;
+    Menu::with_items(app, &[&show, &pause, &resume, &quit])
+}
+
+fn update_tray_menu(app: &AppHandle) {
+    if let Some(tray) = app.tray_by_id("main") {
+        if let Ok(menu) = build_tray_menu(app) {
+            let _ = tray.set_menu(Some(menu));
+        }
+    }
+}
+
+#[tauri::command]
+fn set_language(
+    language: Language,
+    app: AppHandle,
+    state: State<'_, AppState>,
+) -> Result<(), String> {
+    let mut data = state
+        .data
+        .lock()
+        .map_err(|_| msg!("配置锁定失败", "Configuration lock failed"))?;
+    let previous = data.language;
+    data.language = language;
+    if let Err(error) = state.write_data(&data) {
+        data.language = previous;
+        return Err(error);
+    }
+    set_language_value(language);
+    update_tray_menu(&app);
     Ok(())
 }
 
@@ -1408,12 +1647,26 @@ pub fn run() {
             let default_archive_dir = executable_dir.join("archived");
             fs::create_dir_all(&default_archive_dir)?;
             let file = config_dir.join("tasks.json");
-            let mut data = if file.exists() {
-                serde_json::from_slice(&fs::read(&file)?).unwrap_or_default()
+            let first_launch = !file.exists();
+            let mut language_migrated = false;
+            let mut data = if first_launch {
+                AppData {
+                    language: detect_system_language(),
+                    ..AppData::default()
+                }
             } else {
-                AppData::default()
+                let raw = fs::read(&file)?;
+                let value: serde_json::Value =
+                    serde_json::from_slice(&raw).unwrap_or_default();
+                language_migrated = value.get("language").is_none();
+                let mut data: AppData = serde_json::from_value(value).unwrap_or_default();
+                if language_migrated {
+                    data.language = detect_system_language();
+                }
+                data
             };
-            let mut needs_save = !file.exists();
+            let mut needs_save = first_launch || language_migrated;
+            set_language_value(data.language);
             if data.archive_defaults.archive_dir.trim().is_empty() {
                 data.archive_defaults.archive_dir =
                     default_archive_dir.to_string_lossy().into_owned();
@@ -1429,14 +1682,14 @@ pub fn run() {
                 let _ = app.state::<AppState>().save();
             }
 
-            let show = MenuItem::with_id(app, "show", "打开主界面", true, None::<&str>)?;
-            let pause = MenuItem::with_id(app, "pause", "暂停全部任务", true, None::<&str>)?;
-            let resume = MenuItem::with_id(app, "resume", "恢复全部任务", true, None::<&str>)?;
-            let quit = MenuItem::with_id(app, "quit", "退出", true, None::<&str>)?;
-            let menu = Menu::with_items(app, &[&show, &pause, &resume, &quit])?;
-            TrayIconBuilder::new()
+            let menu = build_tray_menu(app.handle())?;
+            TrayIconBuilder::with_id("main")
                 .tooltip("GameSave Archiver")
-                .icon(app.default_window_icon().ok_or("找不到托盘图标")?.clone())
+                .icon(
+                    app.default_window_icon()
+                        .ok_or_else(|| msg!("找不到托盘图标", "Tray icon not found"))?
+                        .clone(),
+                )
                 .menu(&menu)
                 .on_menu_event(|app, event| match event.id().as_ref() {
                     "show" => show_main_window(app),
@@ -1504,6 +1757,7 @@ pub fn run() {
             set_theme,
             set_ui_scale,
             set_delete_archive_file,
+            set_language,
             set_archive_defaults,
             save_task,
             save_task_with_archive_directory,
@@ -1544,8 +1798,17 @@ mod tests {
     fn new_and_legacy_configurations_default_to_full_size_ui() {
         assert_eq!(AppData::default().ui_scale_percent, 100);
         assert!(!AppData::default().delete_archive_file);
+        assert_eq!(AppData::default().language, Language::ZhCn);
         let legacy: AppData = serde_json::from_str(r#"{"tasks":[],"history":[]}"#).unwrap();
         assert_eq!(legacy.ui_scale_percent, 100);
+        assert_eq!(legacy.language, Language::ZhCn);
+        let english: AppData =
+            serde_json::from_str(r#"{"tasks":[],"history":[],"language":"en"}"#).unwrap();
+        assert_eq!(english.language, Language::En);
+        assert_eq!(
+            serde_json::to_string(&Language::ZhCn).unwrap(),
+            "\"zh-CN\""
+        );
     }
 
     #[test]
